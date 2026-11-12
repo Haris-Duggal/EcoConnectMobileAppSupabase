@@ -1,0 +1,155 @@
+@page "/"
+@layout LoginLayout
+@inject IAuthService AuthService
+@inject ITouristService TouristService
+@inject NavigationManager Navigation
+@inject global::IServices.IGoogleAuthService GoogleAuth
+
+<div class="login-page">
+    <!-- Brand Header -->
+    <header class="login-brand">
+        <div class="brand-icon-wrapper">
+            <span class="material-symbols-outlined brand-icon">eco</span>
+        </div>
+        <h1 class="brand-title">ECO Connect</h1>
+        <p class="brand-subtitle">Northern Expeditions &amp; Tourism</p>
+    </header>
+
+    @if (_isCheckingSession)
+    {
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 4rem 0;">
+            <div class="btn-spinner" style="width: 32px; height: 32px; border-width: 3px;"></div>
+            <p style="margin-top: 1rem; font-size: 14px; color: var(--on-surface-variant);">Checking session…</p>
+        </div>
+    }
+    else
+    {
+        <!-- Welcome Section -->
+        <div class="login-welcome">
+            <h2 class="welcome-title">Welcome</h2>
+            <p class="welcome-description">
+                Discover, plan, and join authentic eco-expeditions
+                securely with your Google account.
+            </p>
+        </div>
+
+        <!-- Auth Section -->
+        <div class="login-auth">
+            <button class="google-sign-in-btn" @onclick="HandleGoogleSignIn" disabled="@_isLoading">
+                @if (_isLoading)
+                {
+                    <div class="btn-spinner"></div>
+                    <span>Signing in…</span>
+                }
+                else
+                {
+                    <svg class="google-logo" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z" fill="#4285F4" />
+                        <path d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.35 24 12 24z" fill="#34A853" />
+                        <path d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z" fill="#FBBC05" />
+                        <path d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.35 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" fill="#EA4335" />
+                    </svg>
+                    <span>Continue with Google</span>
+                }
+            </button>
+
+
+            @if (!string.IsNullOrEmpty(_errorMessage))
+            {
+                <div class="login-error">
+                    <span class="material-symbols-outlined error-icon">error</span>
+                    <span>@_errorMessage</span>
+                </div>
+            }
+
+            <div class="terms-text">
+                <p>
+                    By continuing, you agree to our<br />
+                    <a href="#">Terms of Service</a> and
+                    <a href="#">Privacy Policy</a>.
+                </p>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private bool _isLoading;
+    private bool _isCheckingSession = true;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // If the user is already logged in, skip straight to home.
+        if (AuthService.IsLoggedIn)
+        {
+            Navigation.NavigateTo("/home");
+            return;
+        }
+
+        try
+        {
+            var restored = await AuthService.TryRestoreSessionAsync();
+            if (restored && AuthService.IsLoggedIn)
+            {
+                Navigation.NavigateTo("/home");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Session restore check failed: {ex.Message}");
+        }
+        finally
+        {
+            _isCheckingSession = false;
+        }
+    }
+
+
+    private async Task HandleGoogleSignIn()
+    {
+        try
+        {
+            _isLoading = true;
+            _errorMessage = null;
+            StateHasChanged();
+
+            var idToken = await GoogleAuth.GetIdTokenAsync();
+
+            if (!string.IsNullOrEmpty(idToken))
+            {
+                // Validate token with our API
+                var user = await AuthService.SignInWithGoogleAsync(idToken);
+                
+                // Check if the user already has a tourist profile
+                var profile = await TouristService.GetProfileAsync(user.GoogleUserId);
+                if (profile == null)
+                {
+                    Navigation.NavigateTo("/onboarding/step1");
+                    return;
+                }
+                
+                // Navigate to home if profile exists
+                Navigation.NavigateTo("/home");
+            }
+            else
+            {
+                _errorMessage = "Google authentication failed: No ID Token returned.";
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            _errorMessage = "Sign-in was canceled.";
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"An unexpected error occurred: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+            StateHasChanged();
+        }
+    }
+}

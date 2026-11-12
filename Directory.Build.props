@@ -1,0 +1,11 @@
+<Project>
+  <ItemGroup>
+    <Using Include="Models.Agency" />
+    <Using Include="Models.Auth" />
+    <Using Include="Models.Booking" />
+    <Using Include="Models.Feed" />
+    <Using Include="Models.Package" />
+    <Using Include="Models.Tour" />
+    <Using Include="Models.Tourist" />
+  </ItemGroup>
+</Project>

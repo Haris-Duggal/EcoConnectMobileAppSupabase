@@ -1,0 +1,134 @@
+@page "/onboarding/step1"
+@layout LoginLayout
+@using Models
+@using IServices
+@inject IAuthService AuthService
+@inject ITouristService TouristService
+@inject NavigationManager Navigation
+
+<PageTitle>EcoConnect - Setup Profile</PageTitle>
+
+<div class="min-h-screen bg-surface flex flex-col pt-14 pb-10 px-screen-edge-mobile custom-scrollbar overflow-y-auto">
+    <!-- Header -->
+    <div class="mb-8">
+        <div class="flex items-center gap-2 mb-2">
+            <span class="material-symbols-outlined text-primary text-3xl">travel_explore</span>
+            <h1 class="text-headline-sm font-headline-sm font-bold text-primary">Complete Profile</h1>
+        </div>
+        <p class="text-body-sm text-on-surface-variant">Step 1 of 3: Let's get your basic information setup.</p>
+        
+        <!-- Progress Bar -->
+        <div class="w-full bg-surface-container h-1.5 rounded-full mt-4 overflow-hidden">
+            <div class="bg-primary h-full w-1/3 rounded-full"></div>
+        </div>
+    </div>
+
+    <!-- Form -->
+    <EditForm Model="_model" OnValidSubmit="HandleSubmit" class="flex flex-col gap-space-md flex-1">
+        <DataAnnotationsValidator />
+
+        <div class="flex flex-col gap-1">
+            <label class="text-label-sm font-label-sm text-primary font-medium">Phone Number *</label>
+            <InputText @bind-Value="_model.PhoneNumber" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="e.g. 0300-1234567" />
+            <ValidationMessage For="@(() => _model.PhoneNumber)" class="text-error text-xs" />
+        </div>
+
+        <div class="flex flex-col gap-1">
+            <label class="text-label-sm font-label-sm text-primary font-medium">CNIC (Optional)</label>
+            <InputText @bind-Value="_model.CNIC" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="e.g. 12345-1234567-1" />
+            <ValidationMessage For="@(() => _model.CNIC)" class="text-error text-xs" />
+        </div>
+
+        <div class="flex flex-col gap-1">
+            <label class="text-label-sm font-label-sm text-primary font-medium">City *</label>
+            <InputSelect @bind-Value="_model.CityId" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all appearance-none">
+                <option value="1">Islamabad</option>
+                <option value="2">Lahore</option>
+                <option value="3">Karachi</option>
+                <option value="4">Skardu</option>
+                <option value="5">Gilgit</option>
+            </InputSelect>
+            <ValidationMessage For="@(() => _model.CityId)" class="text-error text-xs" />
+        </div>
+
+        <div class="flex flex-col gap-1">
+            <label class="text-label-sm font-label-sm text-primary font-medium">Complete Address *</label>
+            <InputText @bind-Value="_model.CompleteAddress" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="Your full address" />
+            <ValidationMessage For="@(() => _model.CompleteAddress)" class="text-error text-xs" />
+        </div>
+
+        <div class="flex flex-col gap-1 mb-4">
+            <label class="text-label-sm font-label-sm text-primary font-medium">Bio (Optional)</label>
+            <InputTextArea @bind-Value="_model.Bio" rows="3" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all resize-none" placeholder="Tell us a bit about your travel interests..." />
+            <ValidationMessage For="@(() => _model.Bio)" class="text-error text-xs" />
+        </div>
+
+        @if (!string.IsNullOrEmpty(_errorMessage))
+        {
+            <div class="p-3 mb-2 bg-error/10 text-error rounded-lg text-body-sm flex items-center gap-2">
+                <span class="material-symbols-outlined text-[18px]">error</span>
+                <span>@_errorMessage</span>
+            </div>
+        }
+
+        <div class="mt-auto pt-4">
+            <button type="submit" disabled="@_isLoading" class="w-full h-14 rounded-full bg-primary text-on-primary font-label-lg shadow-md active:scale-[0.98] transition-transform flex items-center justify-center disabled:opacity-70">
+                @if (_isLoading)
+                {
+                    <span class="material-symbols-outlined animate-spin mr-2">refresh</span>
+                    <span>Saving...</span>
+                }
+                else
+                {
+                    <span>Continue</span>
+                    <span class="material-symbols-outlined ml-2">arrow_forward</span>
+                }
+            </button>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    private TouristRequestModel _model = new() { CityId = 1 };
+    private bool _isLoading;
+    private string? _errorMessage;
+
+    protected override void OnInitialized()
+    {
+        if (!AuthService.IsLoggedIn)
+        {
+            Navigation.NavigateTo("/");
+        }
+    }
+
+    private async Task HandleSubmit()
+    {
+        try
+        {
+            _isLoading = true;
+            _errorMessage = null;
+
+            var user = AuthService.CurrentUser;
+            if (user != null)
+            {
+                var profile = await TouristService.CreateProfileAsync(user.GoogleUserId, _model);
+                if (profile != null)
+                {
+                    Navigation.NavigateTo("/onboarding/step2");
+                }
+                else
+                {
+                    _errorMessage = "Failed to create profile. Please check your connection.";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+}

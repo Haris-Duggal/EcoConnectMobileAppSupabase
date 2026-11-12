@@ -1,0 +1,95 @@
+@using Models
+@inject HttpClient Http
+
+<article class="bg-surface-container-lowest rounded-[20px] overflow-hidden shadow-[0_4px_20px_-2px_rgba(18,36,29,0.05)] border border-primary/10 flex flex-col transition-all hover:border-primary/25">
+    <div class="relative w-full aspect-[4/3] overflow-hidden">
+        <img class="w-full h-full object-cover" src="@GetImageUrl(Package.CoverImage)">
+        <div class="absolute top-3 left-3 bg-surface/90 backdrop-blur-md px-2.5 py-1 rounded-full border border-surface-container-high text-primary flex items-center gap-1 shadow-sm">
+            <span class="material-symbols-outlined text-[14px] text-tertiary-container">grade</span>
+            <span class="text-label-sm font-label-sm font-bold">★ @Package.Rating (@Package.ReviewsCount)</span>
+        </div>
+        <button aria-label="Save to favorites" class="absolute top-3 right-3 w-9 h-9 rounded-full bg-surface/85 backdrop-blur-md flex items-center justify-center text-primary hover:text-error border border-white/60 shadow-sm active:scale-90 transition-transform">
+            <span class="material-symbols-outlined text-[18px]">favorite</span>
+        </button>
+        <div class="absolute bottom-3 left-3 flex items-center gap-2 bg-surface-bright/90 backdrop-blur-md rounded-full px-2.5 py-1 border border-primary/10">
+            <div class="w-5 h-5 rounded-full bg-primary-container text-surface flex items-center justify-center text-[10px] font-bold">@Package.GuideInitials</div>
+            <span class="text-label-sm font-label-sm text-primary">Guide: @Package.AgencyName</span>
+            @if(Package.IsGuideVerified)
+            {
+                <span class="material-symbols-outlined text-[14px] text-secondary" style="font-variation-settings: 'FILL' 1;">verified</span>
+            }
+        </div>
+    </div>
+    <div class="p-space-md flex flex-col gap-space-xs">
+        <div class="flex items-start justify-between gap-space-xs">
+            <h4 class="text-headline-sm font-headline-sm text-primary font-bold leading-tight">@Package.Title</h4>
+            <div class="text-right whitespace-nowrap">
+                <span class="text-headline-sm font-headline-sm text-primary font-bold">PKR @Package.Price.ToString("N0")</span>
+                <span class="text-label-sm font-label-sm text-on-surface-variant block">/ person</span>
+            </div>
+        </div>
+        <!-- Tags -->
+        <div class="flex flex-wrap items-center gap-1.5 mt-1">
+            <span class="px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-label-sm font-label-sm border border-primary/5 flex items-center gap-1">
+                <span class="material-symbols-outlined text-[13px]">schedule</span> @Package.Duration
+            </span>
+            <span class="px-2.5 py-1 rounded-full @GetDifficultyBgClass() text-label-sm font-label-sm font-medium border @GetDifficultyBorderClass()">
+                @Package.Difficulty
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-secondary-container/60 text-on-secondary-fixed-variant text-label-sm font-label-sm font-semibold flex items-center gap-1">
+                <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span> @Package.SpotsLeft spots left
+            </span>
+        </div>
+        <div class="pt-space-xs mt-1 border-t border-primary/10 flex items-center justify-between">
+            <span class="text-label-sm font-label-sm text-secondary flex items-center gap-1">
+                <span class="material-symbols-outlined text-[15px]">@Package.IncludedFeatureIcon</span> @Package.IncludedFeature
+            </span>
+            <button @onclick="HandleClick" class="h-11 px-space-lg rounded-full bg-primary text-on-primary text-label-md font-label-md font-bold hover:bg-primary/90 active:scale-[0.98] transition-all shadow-sm flex items-center gap-1">
+                <span>View Details</span>
+                <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
+            </button>
+        </div>
+    </div>
+</article>
+
+@code {
+    [Parameter] public TourPackageModel Package { get; set; } = new();
+    [Parameter] public EventCallback<TourPackageModel> OnClick { get; set; }
+
+    private async Task HandleClick()
+    {
+        if (OnClick.HasDelegate)
+        {
+            await OnClick.InvokeAsync(Package);
+        }
+    }
+
+    private string GetDifficultyBgClass()
+    {
+        return Package.Difficulty.ToLower() switch
+        {
+            "moderate" => "bg-tertiary-container/10 text-tertiary-container",
+            "strenuous" => "bg-error-container/40 text-on-error-container",
+            "sightseeing" => "bg-secondary-container/40 text-on-secondary-fixed-variant",
+            _ => "bg-surface-container text-on-surface-variant"
+        };
+    }
+
+    private string GetDifficultyBorderClass()
+    {
+        return Package.Difficulty.ToLower() switch
+        {
+            "moderate" => "border-tertiary-container/20",
+            "strenuous" => "border-error/20",
+            "sightseeing" => "border-secondary/20",
+            _ => "border-primary/10"
+        };
+    }
+
+    private string GetImageUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "https://via.placeholder.com/800";
+        if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return url;
+        return $"{Http.BaseAddress?.ToString().TrimEnd('/')}/{url.TrimStart('/')}";
+    }
+}

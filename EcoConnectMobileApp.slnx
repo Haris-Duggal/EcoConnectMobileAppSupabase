@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="IServices/IServices.csproj" />
+  <Project Path="MobileApp/MobileApp.csproj">
+    <Deploy Solution="Debug|*" />
+  </Project>
+  <Project Path="Models/Models.csproj" />
+  <Project Path="Services/Services.csproj" />
+</Solution>

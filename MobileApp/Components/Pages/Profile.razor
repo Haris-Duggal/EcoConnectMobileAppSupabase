@@ -1,0 +1,302 @@
+@page "/profile"
+@using Models
+@using IServices
+@inject IAuthService AuthService
+@inject ITouristService TouristService
+@inject IBookingService BookingService
+@inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>EcoConnect - Profile</PageTitle>
+
+@if (_isLoading)
+{
+    <div class="flex justify-center items-center h-full">
+        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+    </div>
+}
+else if (_touristProfile == null)
+{
+    <div class="flex flex-col items-center justify-center h-full p-8 text-center gap-3">
+        <span class="material-symbols-outlined text-error text-4xl">error</span>
+        <p class="text-error font-medium">Failed to load profile. Please check your connection.</p>
+        <button @onclick="LoadProfileAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+            Retry
+        </button>
+    </div>
+}
+else
+{
+    <!-- Main Canvas Container -->
+    <div class="w-full mx-auto py-2 pb-6 px-screen-edge-mobile flex-1 flex flex-col">
+        <!-- Profile Hero Section with Warm Natural Gradient -->
+        <section class="mt-space-sm rounded-2xl overflow-hidden bg-surface-container-low border border-primary/5 shadow-[0_4px_20px_-2px_rgba(18,36,29,0.05)] relative shrink-0">
+            <!-- Organic Mountain Mist Backdrop Gradient -->
+            <div class="h-28 w-full relative overflow-hidden" style="background: @(string.IsNullOrEmpty(_touristProfile.CoverUrl) ? "linear-gradient(to right, #1e3b2f, #274a3b, #4a6549)" : $"url('{_touristProfile.CoverUrl}') center/cover no-repeat");">
+                <div class="absolute inset-0 opacity-15 bg-[radial-gradient(#c9ead9_1px,transparent_1px)] [background-size:12px_12px]"></div>
+                <!-- Decorative Ambient Topo Wave -->
+                <div class="absolute -bottom-6 -right-6 w-32 h-32 rounded-full bg-surface-tint/20 blur-xl"></div>
+                <div class="absolute -top-4 -left-4 w-28 h-28 rounded-full bg-secondary-fixed/20 blur-lg"></div>
+            </div>
+            <!-- Avatar & Core Identity Meta -->
+            <div class="px-space-md pb-space-md relative">
+                <div class="flex justify-between items-end -mt-12 mb-3">
+                    <!-- Avatar Frame -->
+                    <div class="relative">
+                        <div class="w-24 h-24 rounded-full p-1 bg-surface-bright ring-2 ring-primary/10 shadow-md">
+                            @if (!string.IsNullOrEmpty(_touristProfile.ProfileImageUrl))
+                            {
+                                <img class="w-full h-full object-cover rounded-full" src="@_touristProfile.ProfileImageUrl">
+                            }
+                            else
+                            {
+                                <img class="w-full h-full object-cover rounded-full" src="https://ui-avatars.com/api/?name=@Uri.EscapeDataString(_touristProfile.FullName ?? "U")&background=ccebc7&color=07251a">
+                            }
+                        </div>
+                        <!-- Verified Eco-Traveler Stamp -->
+                        @if (_touristProfile.IsVerified)
+                        {
+                            <div class="absolute bottom-0 right-0 bg-primary text-on-primary rounded-full p-1 shadow-md border-2 border-surface" title="Eco Verified Traveler">
+                                <span class="material-symbols-outlined text-[16px] block" style="font-variation-settings: 'FILL' 1;">verified</span>
+                            </div>
+                        }
+                    </div>
+                    <!-- Quick Identity Badge & National Verification -->
+                    <div class="flex flex-col items-end gap-1">
+                        @if (_touristProfile.IsVerified)
+                        {
+                            <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FBF3DC] text-[#7B5E3B] border border-[#D99B00]/30 shadow-xs">
+                                <span class="material-symbols-outlined text-[13px] text-[#D99B00]" style="font-variation-settings: 'FILL' 1;">workspace_premium</span>
+                                <span class="text-label-sm font-label-sm">Verified Eco-Traveler</span>
+                            </div>
+                        }
+                    </div>
+                </div>
+                <!-- Name & Bio Snippet -->
+                <div class="space-y-1">
+                    <div class="flex items-center gap-1.5">
+                        <h1 class="text-headline-md font-headline-md text-primary tracking-tight">@(_touristProfile.FullName ?? "Unknown User")</h1>
+                        <span class="material-symbols-outlined text-secondary text-[20px]" title="Conservation Advocate">park</span>
+                    </div>
+                    <p class="flex items-center gap-1 text-on-surface-variant text-body-sm font-body-sm">
+                        <span class="material-symbols-outlined text-[16px] text-outline">location_on</span>
+                        <span>@(!string.IsNullOrEmpty(_touristProfile.CityName) ? _touristProfile.CityName : "Pakistan")</span>
+                        <span class="text-outline-variant mx-1">•</span>
+                        <span class="text-secondary font-label-md">Tourist</span>
+                    </p>
+                    <p class="text-body-sm font-body-sm text-on-surface-variant/90 pt-1 leading-relaxed">
+                        @(!string.IsNullOrEmpty(_touristProfile.Bio) ? _touristProfile.Bio : "Exploring the Karakoram & Himalayas through minimal-impact conservation trails. Leave nothing but footprints.")
+                    </p>
+                </div>
+                <!-- Attended Trips Verified Stat Banner (Followers/Following removed) -->
+                <div class="mt-space-md flex items-center justify-between p-3.5 rounded-2xl bg-secondary-fixed/40 border border-secondary/15 shadow-xs">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-secondary-container text-on-secondary-container flex items-center justify-center font-bold shadow-xs">
+                            <span class="material-symbols-outlined text-xl">luggage</span>
+                        </div>
+                        <div>
+                            <span class="text-xs font-semibold text-on-secondary-fixed block">Attended Expeditions</span>
+                            <span class="text-headline-sm font-bold text-on-secondary-fixed">@_attendedTrips.Count Completed</span>
+                        </div>
+                    </div>
+                    <span class="material-symbols-outlined text-secondary text-2xl">verified</span>
+                </div>
+            </div>
+        </section>
+        
+        <!-- Trip Wall & Memories Section -->
+        <section class="mt-space-xl shrink-0">
+            <!-- Section Header -->
+            <div class="flex items-start justify-between mb-space-sm">
+                <div>
+                    <div class="flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-primary text-[22px]">photo_library</span>
+                        <h2 class="text-headline-sm font-headline-sm text-primary">My Attended Trip Wall</h2>
+                    </div>
+                    <p class="text-body-sm font-body-sm text-on-surface-variant mt-0.5">
+                        Verified memories from your completed eco tours
+                    </p>
+                </div>
+            </div>
+            
+            <!-- Memory Photo Wall -->
+            @if (_attendedTrips.Any())
+            {
+                <div class="grid grid-cols-2 gap-3">
+                    @foreach (var trip in _attendedTrips)
+                    {
+                        var isTall = _attendedTrips.IndexOf(trip) % 3 == 0;
+                        <article class="group relative rounded-2xl overflow-hidden @(isTall ? "bg-surface-bright flex flex-col" : "bg-surface-container h-44 w-full") border border-primary/10 shadow-[0_4px_20px_-2px_rgba(18,36,29,0.06)]">
+                            <div class="@(isTall ? "relative h-56 w-full overflow-hidden bg-surface-container" : "")">
+                                <img class="@(isTall ? "w-full h-full object-cover" : "absolute inset-0 w-full h-full object-cover")" src="@(string.IsNullOrEmpty(trip.CoverImage) ? "https://images.unsplash.com/photo-1588614959060-4d144f28b207?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=60" : trip.CoverImage)">
+                                <div class="absolute inset-0 bg-gradient-to-t from-primary via-primary/40 to-transparent opacity-90 flex flex-col justify-end p-3 text-on-primary">
+                                    <span class="text-label-sm font-label-sm text-primary-fixed-dim uppercase tracking-wider">@(trip.StartDate?.ToString("MMM yyyy") ?? "Completed")</span>
+                                    <h3 class="text-headline-sm font-headline-sm text-surface-bright leading-tight drop-shadow-xs">@trip.Title</h3>
+                                </div>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="py-10 text-center">
+                    <span class="material-symbols-outlined text-4xl text-outline mb-2">landscape</span>
+                    <p class="text-on-surface-variant">No attended trips yet.<br/>Go book an adventure!</p>
+                </div>
+            }
+        </section>
+    </div>
+}
+
+<!-- Hamburger Side Drawer Menu (Items 9) -->
+@if (_isMenuOpen)
+{
+    <div class="fixed inset-0 z-[120] bg-black/50 backdrop-blur-xs flex justify-start animate-fade-in" @onclick="() => _isMenuOpen = false">
+        <div class="w-[280px] max-w-[82vw] h-full bg-surface-container-lowest shadow-2xl flex flex-col border-r border-outline-variant/20 p-5" 
+             @onclick:stopPropagation="true" 
+             style="padding-top: max(1.5rem, calc(env(safe-area-inset-top) + 1rem)); padding-bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1rem));">
+            
+            <!-- Drawer Header -->
+            <div class="flex items-center justify-between pb-4 border-b border-outline-variant/20 mb-4 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-11 h-11 rounded-full overflow-hidden bg-primary/10 border border-primary/20 shrink-0">
+                        @if (!string.IsNullOrEmpty(_touristProfile?.ProfileImageUrl))
+                        {
+                            <img class="w-full h-full object-cover" src="@_touristProfile.ProfileImageUrl" />
+                        }
+                        else
+                        {
+                            <img class="w-full h-full object-cover" src="https://ui-avatars.com/api/?name=@Uri.EscapeDataString(_touristProfile?.FullName ?? "U")&background=ccebc7&color=07251a" />
+                        }
+                    </div>
+                    <div class="min-w-0">
+                        <h3 class="text-sm font-bold text-primary truncate">@(_touristProfile?.FullName ?? "User")</h3>
+                        <p class="text-[11px] text-on-surface-variant truncate">Tourist Account</p>
+                    </div>
+                </div>
+                <button type="button" @onclick="() => _isMenuOpen = false" class="w-8 h-8 rounded-full flex items-center justify-center text-outline hover:bg-surface-container transition-colors">
+                    <span class="material-symbols-outlined text-lg">close</span>
+                </button>
+            </div>
+
+            <!-- Drawer Navigation Items -->
+            <div class="flex-1 flex flex-col gap-2.5">
+                <!-- My Trips CTA -->
+                <button type="button" @onclick='() => NavigateTo("/trips")' class="w-full px-4 py-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-primary flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                    <span class="material-symbols-outlined text-[20px] text-primary">explore</span>
+                    <span>My Trips</span>
+                </button>
+
+                <!-- Trip Walls CTA -->
+                <button type="button" @onclick='() => NavigateTo("/wall")' class="w-full px-4 py-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-primary flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                    <span class="material-symbols-outlined text-[20px] text-primary">photo_library</span>
+                    <span>Trip Walls</span>
+                </button>
+
+                <!-- Edit Profile CTA -->
+                <button type="button" @onclick="HandleEditProfile" class="w-full px-4 py-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-primary flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                    <span class="material-symbols-outlined text-[20px] text-primary">tune</span>
+                    <span>Edit Profile</span>
+                </button>
+
+                @if (AppState.CanSwitchToAgency)
+                {
+                    <button type="button" @onclick="SwitchToAgency" class="w-full px-4 py-3 rounded-2xl bg-[#FFF0C2] hover:bg-[#FFF0C2]/80 text-[#8B6914] border border-[#8B6914]/20 flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                        <span class="material-symbols-outlined text-[20px]">storefront</span>
+                        <span>Agency Mode</span>
+                    </button>
+                }
+            </div>
+
+            <!-- Logout at bottom -->
+            <div class="pt-4 border-t border-outline-variant/20 mt-auto shrink-0">
+                <button type="button" @onclick="Logout" class="w-full px-4 py-3 rounded-2xl bg-error/10 hover:bg-error/20 text-error border border-error/20 flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                    <span class="material-symbols-outlined text-[20px]">logout</span>
+                    <span>Log Out</span>
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private AuthResponseModel? _user;
+    private TouristProfileModel? _touristProfile;
+    private List<BookingResponseModel> _attendedTrips = new();
+    private bool _isLoading = true;
+    private bool _isMenuOpen = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        AppState.OnProfileMenuClicked += HandleOpenMenu;
+        await LoadProfileAsync();
+    }
+
+    private void HandleOpenMenu()
+    {
+        _isMenuOpen = true;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadProfileAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _user = AuthService.CurrentUser;
+            if (_user != null)
+            {
+                _touristProfile = await TouristService.GetProfileAsync(_user.GoogleUserId);
+                if (_touristProfile != null)
+                {
+                    AppState.SetTouristInfo(_touristProfile.ProfileImageUrl, _touristProfile.FullName);
+                }
+                var allBookings = await BookingService.GetMyBookingsAsync(_user.GoogleUserId);
+                
+                // Only show completed/attended trips
+                _attendedTrips = allBookings.Where(b => b.Status == "Completed").ToList();
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading profile: {ex.Message}");
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+    
+    private void HandleEditProfile()
+    {
+        _isMenuOpen = false;
+        Navigation.NavigateTo("/onboarding/step1");
+    }
+
+    private void NavigateTo(string url)
+    {
+        _isMenuOpen = false;
+        Navigation.NavigateTo(url);
+    }
+
+    private void SwitchToAgency()
+    {
+        _isMenuOpen = false;
+        AppState.SwitchToAgencyMode();
+        Navigation.NavigateTo("/agency");
+    }
+
+    private void Logout()
+    {
+        _isMenuOpen = false;
+        AuthService.Logout();
+        Navigation.NavigateTo("/");
+    }
+
+    public void Dispose()
+    {
+        AppState.OnProfileMenuClicked -= HandleOpenMenu;
+    }
+}

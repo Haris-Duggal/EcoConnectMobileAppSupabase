@@ -1,0 +1,251 @@
+@page "/agency/profile"
+@using IServices
+@using Models
+@inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
+@inject IAgencyService AgencyService
+@inject IAuthService AuthService
+@implements IDisposable
+
+<PageTitle>EcoConnect - Agency Profile</PageTitle>
+
+<div class="w-full mx-auto py-2 pb-6 px-screen-edge-mobile flex-1 flex flex-col bg-surface">
+    <!-- Header -->
+    <div class="py-2 mb-2">
+        <h1 class="text-headline-sm font-headline-sm font-bold text-primary tracking-tight">Agency Profile</h1>
+        <p class="text-body-sm text-on-surface-variant">Official verified business account</p>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="flex flex-col items-center justify-center py-20 gap-3">
+            <div class="w-9 h-9 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
+            <span class="text-xs text-on-surface-variant font-medium">Loading agency profile...</span>
+        </div>
+    }
+    else if (agency == null)
+    {
+        <div class="bg-surface-container-lowest rounded-2xl p-8 border border-error/20 text-center shadow-xs my-6 flex flex-col items-center gap-3">
+            <span class="material-symbols-outlined text-error text-4xl">error</span>
+            <p class="text-error font-medium">Failed to load agency profile.</p>
+            <button @onclick="LoadAgencyProfileAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+                Retry
+            </button>
+        </div>
+    }
+    else
+    {
+        <!-- Agency Brand Showcase Card -->
+        <div class="flex flex-col gap-4">
+            <!-- Hero Brand Card -->
+            <section class="rounded-3xl overflow-hidden bg-surface-container-low border border-primary/10 shadow-[0_4px_20px_-2px_rgba(18,36,29,0.06)] relative">
+                <!-- Cover Banner -->
+                <div class="h-28 w-full relative overflow-hidden bg-gradient-to-r from-[#1e3b2f] via-[#274a3b] to-[#4a6549]">
+                    <div class="absolute inset-0 opacity-15 bg-[radial-gradient(#c9ead9_1px,transparent_1px)] [background-size:12px_12px]"></div>
+                    <div class="absolute -bottom-6 -right-6 w-32 h-32 rounded-full bg-surface-tint/20 blur-xl"></div>
+                </div>
+
+                <!-- Identity Block -->
+                <div class="px-5 pb-5 relative">
+                    <div class="flex justify-between items-end -mt-12 mb-3">
+                        <!-- Logo / Avatar Frame -->
+                        <div class="relative">
+                            <div class="w-24 h-24 rounded-full p-1 bg-surface-bright ring-2 ring-primary/10 shadow-md overflow-hidden bg-surface-container-highest">
+                                <img src="@(string.IsNullOrEmpty(agency.LogoUrl) ? $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(agency.AgencyName ?? "A")}&background=ccebc7&color=07251a" : agency.LogoUrl)" 
+                                     alt="@agency.AgencyName" 
+                                     class="w-full h-full object-cover rounded-full" />
+                            </div>
+                            @if (agency.IsVerified)
+                            {
+                                <div class="absolute bottom-0 right-0 bg-primary text-on-primary rounded-full p-1 shadow-md border-2 border-surface" title="Verified Host">
+                                    <span class="material-symbols-outlined text-[16px] block" style="font-variation-settings: 'FILL' 1;">verified</span>
+                                </div>
+                            }
+                        </div>
+
+                        <!-- Status Pill -->
+                        <div>
+                            @if (agency.IsVerified)
+                            {
+                                <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/60 shadow-xs">
+                                    <span class="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
+                                    <span class="text-xs font-bold">Verified Host</span>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200/60 shadow-xs">
+                                    <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                                    <span class="text-xs font-semibold">Verification Pending</span>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Title & Overview -->
+                    <div class="space-y-1">
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-headline-md font-headline-md font-bold text-primary tracking-tight">@agency.AgencyName</h2>
+                        </div>
+                        <p class="text-xs text-secondary font-semibold flex items-center gap-1">
+                            <span class="material-symbols-outlined text-sm">nature_people</span>
+                            <span>EcoConnect Tour Partner</span>
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Business Information Cards -->
+            <section class="grid grid-cols-1 gap-3">
+                <!-- Phone Card -->
+                <div class="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs flex items-center gap-3.5">
+                    <div class="w-10 h-10 rounded-xl bg-secondary-container/60 text-secondary flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-xl">phone</span>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <span class="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider block">Official Contact</span>
+                        <p class="text-sm font-bold text-primary truncate mt-0.5">@(!string.IsNullOrEmpty(agency.PhoneNumber) ? agency.PhoneNumber : "Not specified")</p>
+                    </div>
+                </div>
+
+                <!-- Address Card -->
+                <div class="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-xs flex items-center gap-3.5">
+                    <div class="w-10 h-10 rounded-xl bg-primary-container/20 text-primary flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-xl">location_on</span>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <span class="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider block">Headquarters / Base</span>
+                        <p class="text-sm font-bold text-primary mt-0.5 leading-snug">@(!string.IsNullOrEmpty(agency.CompleteAddress) ? agency.CompleteAddress : "Northern Areas, Pakistan")</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Desktop Portal Notice Banner -->
+            <div class="bg-surface-container-low p-4 rounded-2xl border border-primary/10 shadow-xs flex items-start gap-3">
+                <div class="w-9 h-9 rounded-xl bg-primary text-on-primary flex items-center justify-center shrink-0 mt-0.5">
+                    <span class="material-symbols-outlined text-lg">desktop_windows</span>
+                </div>
+                <div class="flex-1">
+                    <h4 class="text-xs font-bold text-primary">Desktop Portal Management</h4>
+                    <p class="text-[11px] text-on-surface-variant mt-0.5 leading-relaxed">
+                        Tour creation, itinerary design, schedule publishing, and profile editing are configured exclusively through the EcoConnect Desktop Application.
+                    </p>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<!-- Agency Hamburger Side Drawer Menu -->
+@if (_isMenuOpen)
+{
+    <div class="fixed inset-0 z-[120] bg-black/50 backdrop-blur-xs flex justify-start animate-fade-in" @onclick="() => _isMenuOpen = false">
+        <div class="w-[280px] max-w-[82vw] h-full bg-surface-container-lowest shadow-2xl flex flex-col border-r border-outline-variant/20 p-5" 
+             @onclick:stopPropagation="true" 
+             style="padding-top: max(1.5rem, calc(env(safe-area-inset-top) + 1rem)); padding-bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1rem));">
+            
+            <!-- Drawer Header -->
+            <div class="flex items-center justify-between pb-4 border-b border-outline-variant/20 mb-4 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-11 h-11 rounded-2xl overflow-hidden bg-primary/10 border border-primary/20 shrink-0">
+                        <img class="w-full h-full object-cover" 
+                             src="@(string.IsNullOrEmpty(agency?.LogoUrl) ? "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=200&q=80" : agency.LogoUrl)" 
+                             alt="@(agency?.AgencyName ?? "Agency")" />
+                    </div>
+                    <div class="min-w-0">
+                        <h3 class="text-sm font-bold text-primary truncate">@(agency?.AgencyName ?? "Agency")</h3>
+                        <p class="text-[11px] text-on-surface-variant truncate">Agency Portal</p>
+                    </div>
+                </div>
+                <button type="button" @onclick="() => _isMenuOpen = false" class="w-8 h-8 rounded-full flex items-center justify-center text-outline hover:bg-surface-container transition-colors">
+                    <span class="material-symbols-outlined text-lg">close</span>
+                </button>
+            </div>
+
+            <!-- Drawer Navigation Items -->
+            <div class="flex-1 flex flex-col gap-2.5">
+                <button type="button" @onclick="SwitchToTourist" class="w-full px-4 py-3 rounded-2xl bg-surface-container hover:bg-surface-container-high text-primary flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                    <span class="material-symbols-outlined text-[20px] text-primary">person</span>
+                    <span>Switch to Tourist Mode</span>
+                </button>
+            </div>
+
+            <!-- Logout at bottom -->
+            <div class="pt-4 border-t border-outline-variant/20 mt-auto shrink-0">
+                <button type="button" @onclick="Logout" class="w-full px-4 py-3 rounded-2xl bg-error/10 hover:bg-error/20 text-error border border-error/20 flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                    <span class="material-symbols-outlined text-[20px]">logout</span>
+                    <span>Log Out</span>
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool isLoading = true;
+    private AgencyResponseModel? agency;
+    private bool _isMenuOpen = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AppState.CanSwitchToAgency)
+        {
+            Navigation.NavigateTo("/home");
+            return;
+        }
+
+        AppState.OnProfileMenuClicked += HandleOpenMenu;
+        await LoadAgencyProfileAsync();
+    }
+
+    private void HandleOpenMenu()
+    {
+        _isMenuOpen = true;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadAgencyProfileAsync()
+    {
+        isLoading = true;
+        try
+        {
+            var user = AuthService.CurrentUser;
+            if (user != null && !string.IsNullOrEmpty(user.GoogleUserId))
+            {
+                agency = await AgencyService.GetAgencyProfileAsync(user.GoogleUserId);
+                if (agency != null)
+                {
+                    AppState.SetAgencyInfo(agency.LogoUrl, agency.AgencyName);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading agency profile: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void SwitchToTourist()
+    {
+        _isMenuOpen = false;
+        AppState.SwitchToTouristMode();
+        Navigation.NavigateTo("/profile");
+    }
+
+    private void Logout()
+    {
+        _isMenuOpen = false;
+        AppState.SwitchToTouristMode();
+        AuthService.Logout();
+        Navigation.NavigateTo("/");
+    }
+
+    public void Dispose()
+    {
+        AppState.OnProfileMenuClicked -= HandleOpenMenu;
+    }
+}

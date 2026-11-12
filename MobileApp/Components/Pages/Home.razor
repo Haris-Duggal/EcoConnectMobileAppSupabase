@@ -1,0 +1,165 @@
+@page "/home"
+@using Models
+@using IServices
+@inject IFeedService FeedService
+@inject IAuthService AuthService
+@inject HttpClient Http
+
+<PageTitle>EcoConnect - Home Feed</PageTitle>
+
+<!-- Main Content Feed -->
+<div class="py-2 pb-20 flex flex-col">
+    
+    @if (IsLoading)
+    {
+        <div class="flex items-center justify-center p-8">
+            <span class="material-symbols-outlined animate-spin text-primary text-3xl">refresh</span>
+        </div>
+    }
+    else
+    {
+        <StoryCarousel Stories="Stories" OnStoryClicked="HandleStoryClicked" />
+
+        <section class="flex flex-col w-full pt-1">
+            @foreach (var post in Timeline)
+            {
+                <PostCard Post="post" OnLikeToggle="HandleLikeToggle" />
+            }
+        </section>
+    }
+</div>
+
+<!-- Story View Modal -->
+<div class="absolute inset-0 z-[100] bg-black transition-transform duration-300 flex flex-col overflow-hidden @(SelectedStory != null ? "translate-y-0" : "translate-y-full")" style="position: fixed;">
+    @if (SelectedStory != null)
+    {
+        <!-- Header: User Info & Close -->
+        <div class="absolute top-0 left-0 w-full px-4 z-10 flex items-center justify-between" style="padding-top: max(1.5rem, calc(env(safe-area-inset-top) + 0.75rem));">
+            <div class="flex items-center gap-2">
+                <img src="@GetImageUrl(SelectedStory.AgencyLogoUrl, 150)" class="w-8 h-8 rounded-full border border-white/50 object-cover">
+                <span class="text-white font-label-md text-sm font-semibold drop-shadow-md">@SelectedStory.AgencyName</span>
+                <span class="text-white/70 text-xs drop-shadow-md">@GetStoryTimeAgo(SelectedStory.CreatedAt)</span>
+            </div>
+            <button @onclick="CloseStory" class="w-8 h-8 rounded-full bg-black/20 backdrop-blur-md flex items-center justify-center text-white active:scale-95 transition-transform">
+                <span class="material-symbols-outlined text-[20px]">close</span>
+            </button>
+        </div>
+
+        <!-- Story Content (Image/Video) -->
+        <div class="flex-1 w-full h-full bg-[#1a2b22] relative rounded-b-xl overflow-hidden flex items-center justify-center">
+            <img src="@GetImageUrl(SelectedStory.MediaUrl, 800)" class="w-full h-full object-contain absolute inset-0" alt="Story Image">
+            
+            <!-- Clickable Overlays for Navigation -->
+            <div class="absolute left-0 top-16 bottom-20 w-1/2 z-20" @onclick="PrevStory"></div>
+            <div class="absolute right-0 top-16 bottom-20 w-1/2 z-20" @onclick="NextStory"></div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<StoryModel> Stories = new();
+    private List<PostModel> Timeline = new();
+    private bool IsLoading = true;
+    private StoryModel? SelectedStory = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var user = AuthService.CurrentUser;
+            string userId = user?.GoogleUserId ?? "guest";
+
+            var storiesTask = FeedService.GetActiveStoriesAsync();
+            var timelineTask = FeedService.GetTimelineAsync(userId);
+
+            await Task.WhenAll(storiesTask, timelineTask);
+
+            Stories = storiesTask.Result;
+            Timeline = timelineTask.Result;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private void HandleStoryClicked(StoryModel story)
+    {
+        SelectedStory = story;
+    }
+
+    private void CloseStory()
+    {
+        SelectedStory = null;
+    }
+
+    private void PrevStory()
+    {
+        if (SelectedStory == null) return;
+        int index = Stories.IndexOf(SelectedStory);
+        if (index > 0)
+        {
+            SelectedStory = Stories[index - 1];
+        }
+        else
+        {
+            CloseStory();
+        }
+    }
+
+    private void NextStory()
+    {
+        if (SelectedStory == null) return;
+        int index = Stories.IndexOf(SelectedStory);
+        if (index >= 0 && index < Stories.Count - 1)
+        {
+            SelectedStory = Stories[index + 1];
+        }
+        else
+        {
+            CloseStory();
+        }
+    }
+
+    private async Task HandleLikeToggle(PostModel post)
+    {
+        var user = AuthService.CurrentUser;
+        if (user == null || string.IsNullOrEmpty(user.GoogleUserId)) return;
+
+        // Optimistic UI update
+        post.IsLikedByMe = !post.IsLikedByMe;
+        post.LikesCount += post.IsLikedByMe ? 1 : -1;
+        StateHasChanged();
+        
+        var success = await FeedService.ToggleLikeAsync(user.GoogleUserId, post.PostId);
+        if (!success)
+        {
+            // Revert if failed
+            post.IsLikedByMe = !post.IsLikedByMe;
+            post.LikesCount += post.IsLikedByMe ? 1 : -1;
+            StateHasChanged();
+        }
+    }
+
+    private string GetStoryTimeAgo(DateTime createdAt)
+    {
+        var utcCreated = createdAt.Kind == DateTimeKind.Utc ? createdAt : DateTime.SpecifyKind(createdAt, DateTimeKind.Utc);
+        var span = DateTime.UtcNow - utcCreated;
+        if (span.TotalHours >= 1) return $"{(int)span.TotalHours}h ago";
+        if (span.TotalMinutes >= 1) return $"{(int)Math.Max(1, span.TotalMinutes)}m ago";
+        return "Just now";
+    }
+
+    private string GetImageUrl(string? url, int placeholderSize)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return $"https://via.placeholder.com/{placeholderSize}";
+        if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return url;
+        return $"{Http.BaseAddress?.ToString().TrimEnd('/')}/{url.TrimStart('/')}";
+    }
+}

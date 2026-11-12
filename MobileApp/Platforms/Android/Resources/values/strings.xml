@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<resources>
+    <!-- Web Client ID used to request an idToken for backend validation -->
+    <string name="default_web_client_id">185893206608-4ot4ad4s6k0ucb0soukd4kn46onio3ak.apps.googleusercontent.com</string>
+</resources>

@@ -1,0 +1,538 @@
+@page "/chat/{ConversationId:long}"
+@layout EmptyLayout
+@namespace MobileApp.Components.Pages
+@using Models.Chat
+@using IServices
+@implements IAsyncDisposable
+@inject NavigationManager Navigation
+@inject IChatService ChatService
+@inject IChatHubClient HubClient
+@inject IAuthService AuthService
+@inject IJSRuntime JSRuntime
+
+<PageTitle>EcoConnect - @(conversation?.GroupName ?? "Trip Chat")</PageTitle>
+
+<div class="flex flex-col h-[100dvh] max-w-xl mx-auto bg-surface overflow-hidden">
+    <!-- Top Header -->
+    <header class="flex items-center justify-between px-4 py-3 bg-surface-container-lowest border-b border-outline-variant/30 shrink-0 z-10 shadow-xs" style="padding-top: max(2.5rem, calc(env(safe-area-inset-top) + 0.75rem));">
+        <div class="flex items-center gap-3 min-w-0">
+            <button type="button" 
+                    class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-surface-container active:scale-95 text-on-surface"
+                    @onclick="GoBack">
+                <span class="material-symbols-outlined text-xl">arrow_back</span>
+            </button>
+
+            <div class="relative shrink-0">
+                @if (!string.IsNullOrEmpty(conversation?.GroupImageUrl))
+                {
+                    <img src="@conversation.GroupImageUrl" alt="@conversation.GroupName" class="w-10 h-10 rounded-xl object-cover ring-1 ring-outline-variant/30" />
+                }
+                else
+                {
+                    <div class="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
+                        <span class="material-symbols-outlined text-xl">groups</span>
+                    </div>
+                }
+            </div>
+
+            <div class="min-w-0">
+                <h1 class="text-title-medium font-semibold text-on-surface truncate text-base leading-tight">
+                    @(conversation?.GroupName ?? "Expedition Group")
+                </h1>
+                <button type="button" 
+                        class="flex items-center gap-1 text-[11px] text-on-surface-variant hover:text-primary transition-colors"
+                        @onclick="() => isMembersModalOpen = true">
+                    <span>@members.Count @(members.Count == 1 ? "Member" : "Members")</span>
+                    <span class="material-symbols-outlined text-xs">group</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+            @if (conversation?.Status == "Archived")
+            {
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-secondary-container/60 text-on-secondary-fixed-variant">
+                    Archived
+                </span>
+            }
+            else if (conversation?.HasEnded == true)
+            {
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600">
+                    Ended
+                </span>
+            }
+            else
+            {
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live
+                </span>
+            }
+
+            <button type="button" 
+                    class="w-9 h-9 rounded-full flex items-center justify-center hover:bg-surface-container active:scale-95 text-on-surface-variant"
+                    @onclick="() => isMembersModalOpen = true"
+                    title="View Members">
+                <span class="material-symbols-outlined text-lg">info</span>
+            </button>
+        </div>
+    </header>
+
+    @if (!string.IsNullOrEmpty(chatErrorMessage))
+    {
+        <div class="px-4 py-2 bg-error/10 border-b border-error/20 text-error text-xs font-semibold flex items-center justify-between shrink-0 animate-fade-in">
+            <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-[16px]">error</span>
+                <span>@chatErrorMessage</span>
+            </div>
+            <button type="button" @onclick="() => chatErrorMessage = null" class="text-error/70 hover:text-error">
+                <span class="material-symbols-outlined text-[14px]">close</span>
+            </button>
+        </div>
+    }
+
+    <!-- Main Chat Body -->
+    <main class="flex-1 overflow-y-auto px-4 py-4 space-y-1 bg-surface-container-lowest/40" id="chatMessagesContainer">
+        @if (isLoading)
+        {
+            <div class="flex flex-col items-center justify-center h-full text-on-surface-variant gap-2">
+                <div class="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin"></div>
+                <span class="text-xs">Connecting to expedition chat...</span>
+            </div>
+        }
+        else
+        {
+            <!-- Post Trip Admin Banner if trip concluded -->
+            @if (conversation != null)
+            {
+                <PostTripBanner Conversation="@conversation" 
+                                IsProcessing="@isProcessing"
+                                OnArchive="HandleArchiveAsync" 
+                                OnDiscard="HandleDiscardAsync" />
+            }
+
+            @if (messages.Count == 0)
+            {
+                <div class="flex flex-col items-center justify-center py-12 text-center text-on-surface-variant/80 space-y-2">
+                    <div class="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-primary mb-1">
+                        <span class="material-symbols-outlined text-3xl">chat</span>
+                    </div>
+                    <p class="text-sm font-semibold text-on-surface">No messages yet</p>
+                    <p class="text-xs max-w-xs text-on-surface-variant">
+                        Say hello to your fellow expedition members and trip guide!
+                    </p>
+                </div>
+            }
+            else
+            {
+                <div class="text-center my-3">
+                    <span class="px-2.5 py-1 rounded-full bg-surface-container text-[10px] font-medium text-on-surface-variant/70 uppercase tracking-wider">
+                        @(conversation?.Status == "Archived" ? "Archived Trip History" : "Expedition Group Messages")
+                    </span>
+                </div>
+
+                @foreach (var msg in messages)
+                {
+                    <ChatBubble Message="@msg" />
+                }
+            }
+
+            <!-- Typing indicator -->
+            @if (!string.IsNullOrEmpty(typingUser))
+            {
+                <div class="flex items-center gap-2 text-xs text-on-surface-variant/70 italic py-1 animate-pulse">
+                    <span class="material-symbols-outlined text-sm">edit</span>
+                    <span>@typingUser is typing...</span>
+                </div>
+            }
+        }
+    </main>
+
+    <!-- Bottom Input Area (Text only!) -->
+    <footer class="p-3 bg-surface-container-lowest border-t border-outline-variant/30 shrink-0" style="padding-bottom: max(2rem, calc(env(safe-area-inset-bottom) + 0.75rem));">
+        @if (conversation?.Status == "Archived")
+        {
+            <div class="p-2.5 text-center bg-surface-container rounded-xl text-xs text-on-surface-variant flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">lock</span>
+                <span>This expedition has been archived and is read-only.</span>
+            </div>
+        }
+        else if (conversation?.Status == "Discarded")
+        {
+            <div class="p-2.5 text-center bg-surface-container rounded-xl text-xs text-on-surface-variant flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">block</span>
+                <span>This chatroom was closed by the organizer.</span>
+            </div>
+        }
+        else
+        {
+            <div class="flex items-center gap-2">
+                <div class="flex-1 relative flex items-center">
+                    <input type="text" 
+                           class="w-full py-2.5 px-4 bg-surface-container-high border border-outline-variant/30 rounded-full text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all text-sm"
+                           placeholder="Type a message to the group..."
+                           @bind="draftMessage"
+                           @bind:event="oninput"
+                           @onkeydown="HandleKeyDown" />
+                </div>
+
+                <button type="button" 
+                        class="w-10 h-10 rounded-full bg-primary text-white flex items-center justify-center shadow-xs hover:bg-primary/90 active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none shrink-0"
+                        disabled="@(string.IsNullOrWhiteSpace(draftMessage) || isProcessing)"
+                        @onclick="SendMessageAsync">
+                    <span class="material-symbols-outlined text-lg">send</span>
+                </button>
+            </div>
+        }
+    </footer>
+</div>
+
+<!-- Trip Members Bottom Sheet Modal -->
+@if (isMembersModalOpen)
+{
+    <div class="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center animate-fade-in"
+         @onclick="() => isMembersModalOpen = false">
+        <div class="bg-surface-container-lowest w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[85vh] flex flex-col shadow-2xl"
+             @onclick:stopPropagation="true"
+             style="padding-bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1rem));">
+            <div class="flex items-center justify-between pb-3 border-b border-outline-variant/20 mb-3">
+                <div class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-primary">groups</span>
+                    <h3 class="text-base font-bold text-on-surface">Expedition Members (@members.Count)</h3>
+                </div>
+                <button type="button" 
+                        class="w-8 h-8 rounded-full hover:bg-surface-container flex items-center justify-center text-outline"
+                        @onclick="() => isMembersModalOpen = false">
+                    <span class="material-symbols-outlined text-lg">close</span>
+                </button>
+            </div>
+
+            <div class="overflow-y-auto space-y-2.5 flex-1 pr-1 custom-scrollbar">
+                @foreach (var m in members)
+                {
+                    <div class="flex items-center justify-between p-2 rounded-xl bg-surface-container-low border border-outline-variant/10">
+                        <div class="flex items-center gap-3 min-w-0">
+                            @if (!string.IsNullOrEmpty(m.ProfileImageUrl))
+                            {
+                                <img src="@m.ProfileImageUrl" alt="@m.FullName" class="w-10 h-10 rounded-full object-cover ring-1 ring-outline-variant/30" />
+                            }
+                            else
+                            {
+                                <div class="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center font-bold text-sm">
+                                    @(string.IsNullOrWhiteSpace(m.FullName) ? "U" : m.FullName.Substring(0, 1).ToUpper())
+                                </div>
+                            }
+                            <div class="min-w-0">
+                                <div class="text-sm font-semibold text-on-surface truncate">
+                                    @m.FullName
+                                    @if (m.GoogleUserId == currentUserId)
+                                    {
+                                        <span class="text-xs text-primary font-normal">(You)</span>
+                                    }
+                                </div>
+                                <div class="text-xs text-on-surface-variant truncate">
+                                    @(string.IsNullOrEmpty(m.EmailAddress) ? "Confirmed Trekker" : m.EmailAddress)
+                                </div>
+                            </div>
+                        </div>
+
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold @(m.IsAdmin ? "bg-amber-500/15 text-amber-600" : "bg-primary/10 text-primary")">
+                            @(m.IsAdmin ? "Organizer" : "Trekker")
+                        </span>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public long ConversationId { get; set; }
+
+    private TripConversationModel? conversation;
+    private List<ChatMessageModel> messages = new();
+    private List<TripMemberModel> members = new();
+
+    private string currentUserId = string.Empty;
+    private string currentUserName = string.Empty;
+    private string? currentUserAvatar;
+
+    private string draftMessage = string.Empty;
+    private string? typingUser;
+    private System.Threading.CancellationTokenSource? typingCts;
+
+    private bool isMembersModalOpen = false;
+    private bool isProcessing = false;
+    private string? chatErrorMessage;
+    private bool isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = AuthService.CurrentUser;
+        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+
+        currentUserId = user.GoogleUserId;
+        currentUserName = user.FullName ?? "Trekker";
+        currentUserAvatar = null;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ConversationId <= 0)
+        {
+            Navigation.NavigateTo("/messages");
+            return;
+        }
+
+        isLoading = true;
+
+        try
+        {
+            // Load user conversations to find this trip metadata
+            var trips = await ChatService.GetMyTripConversationsAsync(currentUserId);
+            conversation = trips.FirstOrDefault(t => t.ConversationId == ConversationId);
+
+            // Load members
+            members = await ChatService.GetTripMembersAsync(ConversationId);
+            var myMember = members.FirstOrDefault(m => m.GoogleUserId == currentUserId);
+            if (myMember != null && !string.IsNullOrEmpty(myMember.ProfileImageUrl))
+            {
+                currentUserAvatar = myMember.ProfileImageUrl;
+            }
+
+            if (conversation != null && conversation.Status == "Archived")
+            {
+                // Load archived messages from Azure SQL
+                messages = await ChatService.GetArchivedMessagesAsync(ConversationId, currentUserId);
+            }
+            else
+            {
+                // Active chat: load local SQLite messages
+                messages = await ChatService.GetLocalMessagesAsync(ConversationId, currentUserId);
+
+                // Setup SignalR connection and handlers
+                HubClient.OnMessageReceived += OnHubMessageReceived;
+                HubClient.OnUserTyping += OnHubUserTyping;
+
+                await HubClient.JoinTripGroupAsync(ConversationId);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading chatroom {ConversationId}: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task OnHubMessageReceived(TripMessageBroadcastDto dto)
+    {
+        if (dto.ConversationId != ConversationId) return;
+
+        var newMsg = new ChatMessageModel
+        {
+            ConversationId = dto.ConversationId,
+            SenderUserId = dto.SenderUserId,
+            SenderName = dto.SenderName,
+            SenderAvatar = dto.SenderAvatar,
+            Content = dto.Content,
+            SentAt = dto.SentAt,
+            IsMe = string.Equals(dto.SenderUserId, currentUserId, StringComparison.OrdinalIgnoreCase)
+        };
+
+        // Save into local SQLite repository
+        await ChatService.SaveLocalMessageAsync(newMsg);
+
+        // Update UI
+        await InvokeAsync(() =>
+        {
+            messages.Add(newMsg);
+            StateHasChanged();
+        });
+    }
+
+    private async Task OnHubUserTyping(string userName)
+    {
+        if (string.Equals(userName, currentUserName, StringComparison.OrdinalIgnoreCase)) return;
+
+        await InvokeAsync(() =>
+        {
+            typingUser = userName;
+            StateHasChanged();
+        });
+
+        typingCts?.Cancel();
+        typingCts = new System.Threading.CancellationTokenSource();
+
+        try
+        {
+            await Task.Delay(2500, typingCts.Token);
+            await InvokeAsync(() =>
+            {
+                typingUser = null;
+                StateHasChanged();
+            });
+        }
+        catch (TaskCanceledException)
+        {
+            // Reset by next typing event
+        }
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await SendMessageAsync();
+        }
+        else
+        {
+            // Notify typing
+            try
+            {
+                await HubClient.SendTypingAsync(ConversationId, currentUserName);
+            }
+            catch { }
+        }
+    }
+
+    private async Task SendMessageAsync()
+    {
+        chatErrorMessage = null;
+        if (string.IsNullOrWhiteSpace(draftMessage) || isProcessing) return;
+
+        var textToSend = draftMessage.Trim();
+        if (textToSend.Length > 1000)
+        {
+            chatErrorMessage = "Message cannot exceed 1000 characters.";
+            return;
+        }
+
+        draftMessage = string.Empty;
+
+        var msg = new ChatMessageModel
+        {
+            ConversationId = ConversationId,
+            SenderUserId = currentUserId,
+            SenderName = currentUserName,
+            SenderAvatar = currentUserAvatar,
+            Content = textToSend,
+            SentAt = DateTime.UtcNow,
+            IsMe = true
+        };
+
+        // 1. Save to local SQLite
+        await ChatService.SaveLocalMessageAsync(msg);
+        messages.Add(msg);
+
+        // 2. Broadcast via SignalR to group
+        var broadcast = new TripMessageBroadcastDto
+        {
+            ConversationId = ConversationId,
+            SenderUserId = currentUserId,
+            SenderName = currentUserName,
+            SenderAvatar = currentUserAvatar,
+            Content = textToSend,
+            SentAt = msg.SentAt
+        };
+
+        try
+        {
+            await HubClient.SendTripMessageAsync(ConversationId, broadcast);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"SignalR send message error: {ex.Message}");
+            chatErrorMessage = "Message saved locally, but could not sync live. Check your internet connection.";
+        }
+    }
+
+    private async Task HandleArchiveAsync()
+    {
+        if (conversation == null) return;
+        chatErrorMessage = null;
+        isProcessing = true;
+
+        try
+        {
+            var success = await ChatService.ArchiveTripChatAsync(ConversationId, currentUserId);
+            if (success)
+            {
+                conversation.Status = "Archived";
+                // Switch to viewing permanent archived messages
+                messages = await ChatService.GetArchivedMessagesAsync(ConversationId, currentUserId);
+            }
+            else
+            {
+                chatErrorMessage = "Failed to archive chat. Please try again.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Archive error: {ex.Message}");
+            chatErrorMessage = "Network error while archiving chat.";
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private async Task HandleDiscardAsync()
+    {
+        if (conversation == null) return;
+        chatErrorMessage = null;
+        isProcessing = true;
+
+        try
+        {
+            var success = await ChatService.DiscardTripChatAsync(ConversationId, currentUserId);
+            if (success)
+            {
+                conversation.Status = "Discarded";
+                messages.Clear();
+                Navigation.NavigateTo("/messages");
+            }
+            else
+            {
+                chatErrorMessage = "Failed to close chatroom. Please try again.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Discard error: {ex.Message}");
+            chatErrorMessage = "Network error while closing chatroom.";
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private void GoBack()
+    {
+        Navigation.NavigateTo("/messages");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        HubClient.OnMessageReceived -= OnHubMessageReceived;
+        HubClient.OnUserTyping -= OnHubUserTyping;
+        typingCts?.Cancel();
+
+        try
+        {
+            if (ConversationId > 0)
+            {
+                await HubClient.LeaveTripGroupAsync(ConversationId);
+            }
+        }
+        catch { }
+    }
+}

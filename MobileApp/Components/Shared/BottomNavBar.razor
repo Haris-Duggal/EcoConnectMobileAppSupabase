@@ -1,0 +1,22 @@
+@using MobileApp.Services
+@inject NavigationManager Navigation
+
+<nav class="w-full shrink-0 flex justify-around items-center px-2 pt-2 bg-[#f4f7f2]/95 backdrop-blur-md shadow-[0_-4px_25px_rgba(30,59,47,0.06)] border-t border-[#8BA888]/25" style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom));">
+    @if (Mode == AppMode.Tourist)
+    {
+        <NavTab Icon="home" Label="Home" Href="/home" />
+        <NavTab Icon="chat_bubble" Label="Group Chats" Href="/messages" />
+        <NavTab Icon="storefront" Label="Marketplace" Href="/market" />
+    }
+    else
+    {
+        <NavTab Icon="dashboard" Label="Dashboard" Href="/agency" />
+        <NavTab Icon="add_circle" Label="Posts" Href="/agency/posts" />
+        <NavTab Icon="inventory_2" Label="Packages" Href="/agency/packages" />
+        <NavTab Icon="calendar_month" Label="Bookings" Href="/agency/bookings" />
+    }
+</nav>
+
+@code {
+    [Parameter] public AppMode Mode { get; set; }
+}

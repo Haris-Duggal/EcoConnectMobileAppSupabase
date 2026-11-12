@@ -1,0 +1,204 @@
+/* ================================================================
+   ECO Connect — Global Design System
+   Material Design 3 · Earth / Forest Tones
+   ================================================================ */
+
+/* === Reset === */
+
+*, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+/* Hide scrollbars for native mobile feel */
+*::-webkit-scrollbar {
+    display: none;
+}
+
+* {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+/* === Design Tokens === */
+
+:root {
+    /* ── Primary (deep forest green) ── */
+    --primary: #07251a;
+    --primary-container: #1e3b2f;
+    --primary-fixed: #c9ead9;
+    --primary-fixed-dim: #adcebd;
+    --on-primary: #ffffff;
+    --on-primary-container: #86a596;
+    --on-primary-fixed: #022016;
+    --on-primary-fixed-variant: #2f4d40;
+
+    /* ── Secondary (sage green) ── */
+    --secondary: #4a6549;
+    --secondary-container: #ccebc7;
+    --secondary-fixed: #ccebc7;
+    --secondary-fixed-dim: #b0cfad;
+    --on-secondary: #ffffff;
+    --on-secondary-container: #506b4f;
+    --on-secondary-fixed: #07200b;
+    --on-secondary-fixed-variant: #334d33;
+
+    /* ── Tertiary (warm amber) ── */
+    --tertiary: #301c01;
+    --tertiary-container: #483112;
+    --tertiary-fixed: #ffddb8;
+    --tertiary-fixed-dim: #e6c096;
+    --on-tertiary: #ffffff;
+    --on-tertiary-container: #bb9871;
+    --on-tertiary-fixed: #2a1700;
+    --on-tertiary-fixed-variant: #5c4221;
+
+    /* ── Surface (warm off-white) ── */
+    --surface: #fcf9f1;
+    --surface-dim: #dcdad2;
+    --surface-bright: #fcf9f1;
+    --surface-container-lowest: #ffffff;
+    --surface-container-low: #f6f3eb;
+    --surface-container: #f1eee6;
+    --surface-container-high: #ebe8e0;
+    --surface-container-highest: #e5e2da;
+    --surface-variant: #e5e2da;
+    --surface-tint: #476557;
+
+    /* ── On-Surface ── */
+    --on-surface: #1c1c17;
+    --on-surface-variant: #424844;
+    --on-background: #1c1c17;
+    --background: #fcf9f1;
+
+    /* ── Outline ── */
+    --outline: #727974;
+    --outline-variant: #c1c8c3;
+
+    /* ── Error ── */
+    --error: #ba1a1a;
+    --error-container: #ffdad6;
+    --on-error: #ffffff;
+    --on-error-container: #93000a;
+
+    /* ── Inverse ── */
+    --inverse-surface: #31312b;
+    --inverse-on-surface: #f4f1e9;
+    --inverse-primary: #adcebd;
+
+    /* ── Typography ── */
+    --font-headline: 'Outfit', sans-serif;
+    --font-body: 'Plus Jakarta Sans', sans-serif;
+}
+
+/* === Base Typography === */
+
+html, body {
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--on-surface);
+    background-color: var(--background);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    min-height: 100dvh;
+}
+
+body {
+    overflow-x: hidden;
+}
+
+/* === Material Symbols === */
+
+.material-symbols-outlined {
+    font-family: 'Material Symbols Outlined';
+    font-weight: normal;
+    font-style: normal;
+    font-size: 20px;
+    line-height: 1;
+    display: inline-block;
+    white-space: nowrap;
+    word-wrap: normal;
+    direction: ltr;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* === Links === */
+
+a {
+    color: var(--primary);
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+/* === Focus === */
+
+h1:focus, h2:focus {
+    outline: none;
+}
+
+/* === Selection === */
+
+::selection {
+    background-color: var(--secondary-fixed);
+    color: var(--primary);
+}
+
+/* === Status Bar Safe Area (iOS) === */
+
+.status-bar-safe-area {
+    display: none;
+}
+
+@supports (-webkit-touch-callout: none) {
+    .status-bar-safe-area {
+        display: flex;
+        position: sticky;
+        top: 0;
+        height: env(safe-area-inset-top);
+        background-color: var(--background);
+        width: 100%;
+        z-index: 1;
+    }
+}
+
+/* === Blazor Error UI === */
+
+#blazor-error-ui {
+    color-scheme: light only;
+    background: var(--error-container);
+    bottom: 0;
+    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    box-sizing: border-box;
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+    color: var(--on-error-container);
+    font-family: var(--font-body);
+    font-size: 14px;
+}
+
+    #blazor-error-ui .dismiss {
+        cursor: pointer;
+        position: absolute;
+        right: 0.75rem;
+        top: 0.5rem;
+    }
+
+.blazor-error-boundary {
+    background: var(--error);
+    padding: 1rem;
+    color: var(--on-error);
+    border-radius: 0.75rem;
+}
+
+    .blazor-error-boundary::after {
+        content: "An error has occurred.";
+    }

@@ -1,0 +1,700 @@
+@page "/agency/posts"
+@using Models
+@using IServices
+@inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
+@inject IFeedService FeedService
+@inject IAuthService AuthService
+@implements IDisposable
+
+<PageTitle>EcoConnect - Agency Feed</PageTitle>
+
+<div class="w-full mx-auto py-3 pb-6 px-screen-edge-mobile flex-1 flex flex-col bg-surface relative">
+
+    <!-- Tabs -->
+    <div class="flex border-b border-surface-variant mb-space-md">
+        <button class="flex-1 py-3 text-center font-bold border-b-2 transition-colors @(_activeTab == "Posts" ? "border-primary text-primary" : "border-transparent text-on-surface-variant")" @onclick='() => _activeTab = "Posts"'>
+            Posts
+        </button>
+        <button class="flex-1 py-3 text-center font-bold border-b-2 transition-colors @(_activeTab == "Stories" ? "border-primary text-primary" : "border-transparent text-on-surface-variant")" @onclick='() => _activeTab = "Stories"'>
+            Stories
+        </button>
+    </div>
+
+    @if (_isLoading)
+    {
+        <div class="flex justify-center my-8">
+            <div class="w-8 h-8 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
+        </div>
+    }
+    else
+    {
+        @if (_activeTab == "Posts")
+        {
+            <div class="flex flex-col gap-space-md">
+                @foreach (var post in _posts)
+                {
+                    <div class="bg-surface-container rounded-2xl p-space-md shadow-sm border border-surface-variant relative">
+                        <!-- Top Header Row -->
+                        <div class="flex justify-between items-center mb-3">
+                            <div class="flex items-center gap-2">
+                                <div class="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+                                    <span class="material-symbols-outlined text-[16px]">campaign</span>
+                                </div>
+                                <span class="text-label-md font-bold text-primary">@(string.IsNullOrWhiteSpace(post.Location) ? (string.IsNullOrWhiteSpace(post.AgencyName) ? "Official Update" : post.AgencyName) : post.Location)</span>
+                            </div>
+                            
+                            <!-- 3-Dot Menu Button -->
+                            <div class="relative">
+                                <button type="button" 
+                                        @onclick="() => TogglePostMenu(post.PostId)" 
+                                        class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high transition-colors active:scale-95" 
+                                        title="Options">
+                                    <span class="material-symbols-outlined text-[20px]">more_vert</span>
+                                </button>
+
+                                @if (_activeMenuPostId == post.PostId)
+                                {
+                                    <div class="fixed inset-0 z-20" @onclick="ClosePostMenu"></div>
+                                    <div class="absolute right-0 top-9 z-30 bg-surface-container-lowest border border-outline-variant/30 rounded-2xl shadow-xl py-1 min-w-[130px] animate-scale-up origin-top-right">
+                                        <button type="button" 
+                                                @onclick="() => { ClosePostMenu(); RequestDeletePost(post); }" 
+                                                class="w-full px-3.5 py-2 text-left text-error text-sm font-semibold flex items-center gap-2 hover:bg-error/10 active:bg-error/15 transition-colors">
+                                            <span class="material-symbols-outlined text-[18px]">delete</span>
+                                            <span>Delete</span>
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+
+                        <!-- Caption -->
+                        @if (!string.IsNullOrWhiteSpace(post.Caption))
+                        {
+                            <p class="text-body-md text-on-surface mb-3 whitespace-pre-wrap">@post.Caption</p>
+                        }
+
+                        <!-- Post Image in 3:4 Aspect Ratio -->
+                        @if (!string.IsNullOrWhiteSpace(post.ImageUrl))
+                        {
+                            <div class="relative w-full aspect-[3/4] bg-surface-container-highest rounded-xl overflow-hidden mb-3 select-none" style="aspect-ratio: 3/4;">
+                                <img src="@post.ImageUrl" class="w-full h-full object-cover block" alt="Post" loading="lazy" />
+                            </div>
+                        }
+
+                        <!-- Bottom Footer: Stats on Left, Time on Bottom Right -->
+                        <div class="flex justify-between items-center border-t border-surface-variant/60 pt-3">
+                            <div class="flex items-center gap-4">
+                                <div class="flex items-center gap-1 text-on-surface-variant">
+                                    <span class="material-symbols-outlined text-[18px]">favorite</span>
+                                    <span class="text-label-sm">@post.LikesCount</span>
+                                </div>
+                                <div class="flex items-center gap-1 text-on-surface-variant">
+                                    <span class="material-symbols-outlined text-[18px]">chat_bubble</span>
+                                    <span class="text-label-sm">@post.CommentsCount</span>
+                                </div>
+                            </div>
+                            <span class="text-label-sm text-on-surface-variant/80 font-medium">@post.CreatedAt.ToString("g")</span>
+                        </div>
+                    </div>
+                }
+                
+                @if (!_posts.Any())
+                {
+                    <div class="text-center py-10 text-on-surface-variant">
+                        No posts found.
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <!-- Story Active / Archived Switcher -->
+            <div class="flex items-center justify-between mb-space-sm">
+                <div class="inline-flex p-1 rounded-2xl bg-surface-container border border-surface-variant/40">
+                    <button type="button" 
+                            class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 @(!_showArchivedStories ? "bg-primary text-on-primary shadow-sm" : "text-on-surface-variant hover:text-primary")"
+                            @onclick="() => _showArchivedStories = false">
+                        <span class="w-1.5 h-1.5 rounded-full @(!_showArchivedStories ? "bg-primary-fixed animate-pulse" : "bg-primary/50")"></span>
+                        <span>Active (@_stories.Count(s => !s.IsArchived))</span>
+                    </button>
+                    <button type="button" 
+                            class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 @(_showArchivedStories ? "bg-primary text-on-primary shadow-sm" : "text-on-surface-variant hover:text-primary")"
+                            @onclick="() => _showArchivedStories = true">
+                        <span class="material-symbols-outlined text-[14px]">archive</span>
+                        <span>Archived (@_stories.Count(s => s.IsArchived))</span>
+                    </button>
+                </div>
+
+                <span class="text-[11px] text-on-surface-variant font-medium">
+                    @(_showArchivedStories ? "Only visible to you" : "Expires in 24h")
+                </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-space-sm">
+                @foreach (var story in DisplayedStories)
+                {
+                    <div class="relative bg-surface-container rounded-2xl overflow-hidden shadow-sm aspect-[9/16] border border-surface-variant group">
+                        <img src="@story.MediaUrl" class="w-full h-full object-cover" />
+                        <div class="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/40 flex flex-col justify-between p-2.5">
+                            <div class="flex items-center justify-between">
+                                @if (story.IsArchived)
+                                {
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/60 text-white backdrop-blur-sm flex items-center gap-1">
+                                        <span class="material-symbols-outlined text-[11px]">history</span>
+                                        Archived
+                                    </span>
+                                }
+                                else
+                                {
+                                    var remaining = story.UtcExpiresAt - DateTime.UtcNow;
+                                    var remainingText = remaining.TotalHours >= 1 ? $"{(int)remaining.TotalHours}h left" : $"{(int)Math.Max(1, remaining.TotalMinutes)}m left";
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/80 text-on-primary backdrop-blur-sm flex items-center gap-1">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-primary-fixed animate-pulse"></span>
+                                        @remainingText
+                                    </span>
+                                }
+
+                                <button @onclick="() => RequestDeleteStory(story)" class="bg-error/90 hover:bg-error text-white p-1.5 rounded-full active:scale-95 shadow-md transition-all">
+                                    <span class="material-symbols-outlined text-[16px]">delete</span>
+                                </button>
+                            </div>
+
+                            <div class="text-[10px] text-white/90 font-medium">
+                                Posted @story.CreatedAt.ToString("MMM d, h:mm tt")
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @if (!DisplayedStories.Any())
+                {
+                    <div class="col-span-2 text-center py-12 text-on-surface-variant flex flex-col items-center justify-center">
+                        <span class="material-symbols-outlined text-4xl mb-2 text-on-surface-variant/50">
+                            @(_showArchivedStories ? "inventory_2" : "history_toggle_off")
+                        </span>
+                        <p class="font-medium">
+                            @(_showArchivedStories ? "No archived stories." : "No active stories.")
+                        </p>
+                        <p class="text-xs text-on-surface-variant/70 mt-1">
+                            @(_showArchivedStories ? "Stories older than 24 hours will automatically show up here." : "Stories expire and archive automatically after 24 hours.")
+                        </p>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+<!-- Create Modal -->
+@if (_showCreateModal)
+{
+    <div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+         style="padding-top: max(1rem, env(safe-area-inset-top)); padding-bottom: max(1rem, env(safe-area-inset-bottom));">
+        <div class="bg-surface w-full max-w-sm rounded-3xl p-6 shadow-xl max-h-[90vh] overflow-y-auto custom-scrollbar">
+            <h2 class="text-title-lg font-bold text-primary mb-4">Create New</h2>
+            
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <div class="mb-3 p-3 rounded-xl bg-error-container text-error text-xs font-semibold flex items-center gap-2">
+                    <span class="material-symbols-outlined text-[16px]">error</span>
+                    <span>@_errorMessage</span>
+                </div>
+            }
+
+            <div class="flex gap-2 mb-4">
+                <button class="flex-1 py-2 text-center rounded-xl font-bold transition-colors @(_createType == "Post" ? "bg-primary text-on-primary" : "bg-surface-container text-primary")" @onclick='() => _createType = "Post"'>Post</button>
+                <button class="flex-1 py-2 text-center rounded-xl font-bold transition-colors @(_createType == "Story" ? "bg-primary text-on-primary" : "bg-surface-container text-primary")" @onclick='() => _createType = "Story"'>Story</button>
+            </div>
+
+            @if (_createType == "Post")
+            {
+                <textarea @bind="_newCaption" placeholder="What's happening?" class="w-full bg-surface-container text-on-surface p-3 rounded-xl mb-3 h-24 resize-none focus:outline-none focus:ring-2 focus:ring-primary border border-surface-variant"></textarea>
+            }
+            else
+            {
+                <div class="bg-surface-container/60 border border-outline-variant/30 rounded-2xl p-3 mb-3">
+                    <div class="flex items-center gap-2 text-primary font-bold text-xs">
+                        <span class="material-symbols-outlined text-[16px]">schedule</span>
+                        <span>Fixed 24-Hour Duration</span>
+                    </div>
+                    <p class="text-[11px] text-on-surface-variant mt-1 leading-relaxed">
+                        This story will be active for 24 hours. After 24 hours, it will automatically archive and be visible only to you.
+                    </p>
+                </div>
+            }
+            
+            <!-- Hidden file input always mounted to prevent DOM unmount reference loss -->
+            <InputFile id="mediaInput" OnChange="HandleFileSelected" accept="image/*" class="hidden" />
+
+            <div class="mb-4">
+                <div class="flex items-center justify-between mb-2">
+                    <label class="block text-label-md font-bold text-on-surface">Attach Media</label>
+                    @if (_createType == "Post")
+                    {
+                        <span class="text-[11px] font-bold text-secondary flex items-center gap-1">
+                            <span class="material-symbols-outlined text-[14px]">crop</span>
+                            <span>Fixed 3:4 Aspect</span>
+                        </span>
+                    }
+                </div>
+
+                @if (!string.IsNullOrEmpty(_previewUrl))
+                {
+                    <div class="relative @(_createType == "Post" ? "w-44 aspect-[3/4]" : "w-full h-36") mx-auto rounded-2xl bg-surface-container overflow-hidden border border-surface-variant shadow-sm group">
+                        <img src="@_previewUrl" class="w-full h-full object-cover" />
+                        <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                            @if (_createType == "Post" && !string.IsNullOrEmpty(_rawImageForCropping))
+                            {
+                                <button type="button" @onclick="ReopenCropModal" class="bg-surface text-primary p-2 rounded-full shadow-md hover:bg-surface-container active:scale-95 transition-all" title="Recrop image">
+                                    <span class="material-symbols-outlined text-[18px]">crop</span>
+                                </button>
+                            }
+                            <button type="button" @onclick="RemoveSelectedImage" class="bg-error text-white p-2 rounded-full shadow-md hover:bg-error/90 active:scale-95 transition-all" title="Remove image">
+                                <span class="material-symbols-outlined text-[18px]">delete</span>
+                            </button>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="relative w-full h-32 rounded-xl bg-surface-container border-2 border-dashed border-surface-variant flex items-center justify-center overflow-hidden hover:border-primary transition-colors">
+                        <label for="mediaInput" class="absolute inset-0 flex flex-col items-center justify-center cursor-pointer text-on-surface-variant/70 hover:bg-black/5 transition-colors">
+                            <span class="material-symbols-outlined text-3xl mb-1 text-primary">add_photo_alternate</span>
+                            <span class="text-label-sm font-semibold">Select @(_createType == "Post" ? "3:4 Photo" : "Story Image")</span>
+                            @if (_createType == "Post")
+                            {
+                                <span class="text-[10px] text-on-surface-variant/60 mt-0.5">Opens fixed 3:4 crop menu</span>
+                            }
+                        </label>
+                    </div>
+                }
+            </div>
+
+            <div class="flex gap-3">
+                <button @onclick="CloseCreateModal" class="flex-1 py-3 bg-surface-container text-on-surface-variant font-bold rounded-xl active:scale-95 transition-transform">Cancel</button>
+                <button @onclick="SubmitCreate" class="flex-1 py-3 bg-primary text-on-primary font-bold rounded-xl active:scale-95 transition-transform" disabled="@_isSubmitting">
+                    @(_isSubmitting ? "Posting..." : "Post")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<ImageCropModal IsOpen="@_showCropModal" 
+                ImageSource="@_rawImageForCropping" 
+                OnCropConfirmed="HandleCropConfirmed" 
+                OnCancel="HandleCropCanceled" />
+
+<!-- Delete Post Confirmation Modal -->
+@if (_postToDelete != null)
+{
+    <div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in" @onclick="CancelDelete">
+        <div class="bg-surface-container rounded-2xl p-6 max-w-sm w-full border border-surface-variant shadow-xl" @onclick:stopPropagation="true">
+            <div class="w-12 h-12 rounded-full bg-error/10 text-error flex items-center justify-center mx-auto mb-4">
+                <span class="material-symbols-outlined text-2xl">delete_forever</span>
+            </div>
+            <h3 class="text-title-medium font-bold text-on-surface text-center mb-2">Delete Post?</h3>
+            <p class="text-body-sm text-on-surface-variant text-center mb-6">Are you sure you want to delete this post? This action cannot be undone.</p>
+            <div class="flex gap-3">
+                <button type="button" @onclick="CancelDelete" class="flex-1 py-2.5 rounded-full border border-outline-variant text-on-surface font-semibold hover:bg-surface-container-high transition-colors">
+                    Cancel
+                </button>
+                <button type="button" @onclick="ConfirmDeletePost" disabled="@_isDeleting" class="flex-1 py-2.5 rounded-full bg-error text-white font-semibold hover:bg-error/90 active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-1.5">
+                    @if (_isDeleting)
+                    {
+                        <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+                    }
+                    <span>Delete</span>
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Delete Story Confirmation Modal -->
+@if (_storyToDelete != null)
+{
+    <div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in" @onclick="CancelDelete">
+        <div class="bg-surface-container rounded-2xl p-6 max-w-sm w-full border border-surface-variant shadow-xl" @onclick:stopPropagation="true">
+            <div class="w-12 h-12 rounded-full bg-error/10 text-error flex items-center justify-center mx-auto mb-4">
+                <span class="material-symbols-outlined text-2xl">delete_forever</span>
+            </div>
+            <h3 class="text-title-medium font-bold text-on-surface text-center mb-2">Delete Story?</h3>
+            <p class="text-body-sm text-on-surface-variant text-center mb-6">Are you sure you want to delete this story? This action cannot be undone.</p>
+            <div class="flex gap-3">
+                <button type="button" @onclick="CancelDelete" class="flex-1 py-2.5 rounded-full border border-outline-variant text-on-surface font-semibold hover:bg-surface-container-high transition-colors">
+                    Cancel
+                </button>
+                <button type="button" @onclick="ConfirmDeleteStory" disabled="@_isDeleting" class="flex-1 py-2.5 rounded-full bg-error text-white font-semibold hover:bg-error/90 active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-1.5">
+                    @if (_isDeleting)
+                    {
+                        <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+                    }
+                    <span>Delete</span>
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string _activeTab = "Posts";
+    private bool _isLoading = true;
+    private string _agencyId = "";
+    private string _googleUserId = "";
+
+    private List<PostModel> _posts = new();
+    private List<StoryModel> _stories = new();
+    private bool _showArchivedStories = false;
+    private long? _activeMenuPostId;
+
+    private void TogglePostMenu(long postId)
+    {
+        if (_activeMenuPostId == postId)
+            _activeMenuPostId = null;
+        else
+            _activeMenuPostId = postId;
+    }
+
+    private void ClosePostMenu()
+    {
+        _activeMenuPostId = null;
+    }
+
+    private IEnumerable<StoryModel> DisplayedStories =>
+        _stories.Where(s => s.IsArchived == _showArchivedStories);
+
+    // Modal state
+    private bool _showCreateModal = false;
+    private string _createType = "Post";
+    private bool _isSubmitting = false;
+
+    // Form state
+    private string _newCaption = "";
+    private string? _selectedFileName;
+    private byte[]? _uploadedImageBytes;
+    private string? _previewUrl;
+    private string? _rawImageForCropping;
+    private string? _croppedImageDataUrl;
+    private bool _showCropModal = false;
+    private string _errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AppState.CanSwitchToAgency)
+        {
+            Navigation.NavigateTo("/home");
+            return;
+        }
+
+        AppState.OnCreatePostClicked += HandleCreatePostRequested;
+
+        _agencyId = AuthService.CurrentUser?.AgencyId ?? "";
+        _googleUserId = AuthService.CurrentUser?.GoogleUserId ?? "";
+        
+        await LoadDataAsync();
+    }
+
+    private void HandleCreatePostRequested()
+    {
+        OpenCreateModal();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var agencyPostsTask = FeedService.GetAgencyPostsAsync(_agencyId);
+            var agencyStoriesTask = FeedService.GetAgencyStoriesAsync(_agencyId);
+
+            await Task.WhenAll(agencyPostsTask, agencyStoriesTask);
+
+            _posts = agencyPostsTask.Result.OrderByDescending(p => p.CreatedAt).ToList();
+            _stories = agencyStoriesTask.Result.OrderByDescending(s => s.CreatedAt).ToList();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading agency feed: {ex.Message}");
+        }
+        finally
+        {
+            _isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenCreateModal()
+    {
+        _newCaption = "";
+        _selectedFileName = null;
+        _uploadedImageBytes = null;
+        _previewUrl = null;
+        _rawImageForCropping = null;
+        _croppedImageDataUrl = null;
+        _showCropModal = false;
+        _errorMessage = "";
+        _showCreateModal = true;
+    }
+
+    private void CloseCreateModal()
+    {
+        _showCreateModal = false;
+        _showCropModal = false;
+        _errorMessage = "";
+    }
+
+    private async Task HandleFileSelected(Microsoft.AspNetCore.Components.Forms.InputFileChangeEventArgs e)
+    {
+        try
+        {
+            _selectedFileName = e.File.Name;
+
+            // Immediately load and cache bytes in memory so DOM state changes cannot invalidate the file
+            var resizedImage = await e.File.RequestImageFileAsync("image/jpeg", 2000, 2000);
+            
+            using var ms = new System.IO.MemoryStream();
+            await using (var readStream = resizedImage.OpenReadStream(maxAllowedSize: 15 * 1024 * 1024))
+            {
+                await readStream.CopyToAsync(ms);
+            }
+            _uploadedImageBytes = ms.ToArray();
+            var dataUrl = $"data:image/jpeg;base64,{Convert.ToBase64String(_uploadedImageBytes)}";
+
+            if (_createType == "Post")
+            {
+                _rawImageForCropping = dataUrl;
+                _showCropModal = true;
+            }
+            else
+            {
+                _previewUrl = dataUrl;
+            }
+
+            _errorMessage = "";
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error processing image preview: {ex.Message}");
+            _errorMessage = "Could not preview the image. Please select a standard image file.";
+        }
+    }
+
+    private void HandleCropConfirmed(string croppedBase64)
+    {
+        _previewUrl = croppedBase64;
+        _croppedImageDataUrl = croppedBase64;
+
+        var commaIdx = croppedBase64.IndexOf(",");
+        var base64Str = commaIdx >= 0 ? croppedBase64.Substring(commaIdx + 1) : croppedBase64;
+        _uploadedImageBytes = Convert.FromBase64String(base64Str);
+
+        _showCropModal = false;
+        StateHasChanged();
+    }
+
+    private void HandleCropCanceled()
+    {
+        _showCropModal = false;
+        if (string.IsNullOrEmpty(_previewUrl))
+        {
+            _selectedFileName = null;
+            _uploadedImageBytes = null;
+            _rawImageForCropping = null;
+        }
+        StateHasChanged();
+    }
+
+    private void ReopenCropModal()
+    {
+        if (!string.IsNullOrEmpty(_rawImageForCropping))
+        {
+            _showCropModal = true;
+        }
+    }
+
+    private void RemoveSelectedImage()
+    {
+        _selectedFileName = null;
+        _uploadedImageBytes = null;
+        _previewUrl = null;
+        _croppedImageDataUrl = null;
+        _rawImageForCropping = null;
+    }
+
+    private async Task SubmitCreate()
+    {
+        _errorMessage = "";
+
+        bool hasImage = _uploadedImageBytes != null && _uploadedImageBytes.Length > 0;
+
+        if (_createType == "Post")
+        {
+            if (string.IsNullOrWhiteSpace(_newCaption) && !hasImage)
+            {
+                _errorMessage = "Please enter some text or select an image.";
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_newCaption) && _newCaption.Trim().Length > 2000)
+            {
+                _errorMessage = "Caption cannot exceed 2000 characters.";
+                return;
+            }
+        }
+        else
+        {
+            if (!hasImage)
+            {
+                _errorMessage = "A story requires an image.";
+                return;
+            }
+        }
+
+        _isSubmitting = true;
+        StateHasChanged();
+
+        try
+        {
+            string uploadedUrl = "";
+            if (hasImage && _uploadedImageBytes != null)
+            {
+                using var uploadStream = new System.IO.MemoryStream(_uploadedImageBytes);
+                var fileName = _selectedFileName ?? (_createType == "Post" ? "post.jpg" : "story.jpg");
+
+                var url = await FeedService.UploadFeedMediaAsync(_agencyId, uploadStream, fileName, "image/jpeg");
+                if (string.IsNullOrEmpty(url))
+                {
+                    _errorMessage = "Failed to upload image. Please check your network connection.";
+                    _isSubmitting = false;
+                    StateHasChanged();
+                    return;
+                }
+                uploadedUrl = url;
+            }
+
+            if (_createType == "Post")
+            {
+                var req = new PostRequestModel
+                {
+                    Content = _newCaption?.Trim() ?? "",
+                    ImageUrl = string.IsNullOrEmpty(uploadedUrl) ? null : uploadedUrl
+                };
+                var result = await FeedService.CreatePostAsync(_agencyId, req);
+                if (result != null)
+                {
+                    _posts.Insert(0, result);
+                }
+                else
+                {
+                    _errorMessage = "Could not publish post. Please verify your connection and try again.";
+                    _isSubmitting = false;
+                    StateHasChanged();
+                    return;
+                }
+            }
+            else
+            {
+                var req = new StoryRequestModel
+                {
+                    MediaUrl = uploadedUrl
+                };
+                var result = await FeedService.CreateStoryAsync(_agencyId, req);
+                if (result != null)
+                {
+                    _stories.Insert(0, result);
+                    _showArchivedStories = false;
+                }
+                else
+                {
+                    _errorMessage = "Could not publish story. Please verify your connection and try again.";
+                    _isSubmitting = false;
+                    StateHasChanged();
+                    return;
+                }
+            }
+
+            _showCreateModal = false;
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = $"Failed to create {_createType.ToLower()}: {ex.Message}";
+        }
+        finally
+        {
+            _isSubmitting = false;
+            StateHasChanged();
+        }
+    }
+
+    private PostModel? _postToDelete;
+    private StoryModel? _storyToDelete;
+    private bool _isDeleting = false;
+
+    private void RequestDeletePost(PostModel post) => _postToDelete = post;
+    private void RequestDeleteStory(StoryModel story) => _storyToDelete = story;
+
+    private void CancelDelete()
+    {
+        _postToDelete = null;
+        _storyToDelete = null;
+        _isDeleting = false;
+    }
+
+    private async Task ConfirmDeletePost()
+    {
+        if (_postToDelete == null) return;
+        _isDeleting = true;
+        try
+        {
+            var success = await FeedService.DeletePostAsync(_postToDelete.PostId, _agencyId);
+            if (success)
+            {
+                _posts.Remove(_postToDelete);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Delete post error: {ex.Message}");
+        }
+        finally
+        {
+            _postToDelete = null;
+            _isDeleting = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ConfirmDeleteStory()
+    {
+        if (_storyToDelete == null) return;
+        _isDeleting = true;
+        try
+        {
+            var success = await FeedService.DeleteStoryAsync(_storyToDelete.StoryId, _agencyId);
+            if (success)
+            {
+                _stories.Remove(_storyToDelete);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Delete story error: {ex.Message}");
+        }
+        finally
+        {
+            _storyToDelete = null;
+            _isDeleting = false;
+            StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        AppState.OnCreatePostClicked -= HandleCreatePostRequested;
+    }
+}

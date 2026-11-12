@@ -1,0 +1,180 @@
+@page "/messages"
+@namespace MobileApp.Components.Pages
+@using Models.Chat
+@using IServices
+@inject IChatService ChatService
+@inject IAuthService AuthService
+@inject NavigationManager Navigation
+
+<PageTitle>EcoConnect - Messages</PageTitle>
+
+<div class="py-4 pb-6 px-4 max-w-xl mx-auto w-full space-y-4">
+    
+    <!-- Top Header -->
+    <header class="flex items-center justify-between pt-2">
+        <div>
+            <h1 class="text-2xl font-bold text-on-surface tracking-tight">Expedition Chats</h1>
+            <p class="text-xs text-on-surface-variant mt-0.5">Official group chats for your booked trips</p>
+        </div>
+        <div class="w-10 h-10 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center font-bold text-sm shadow-xs">
+            <span class="material-symbols-outlined text-xl">forum</span>
+        </div>
+    </header>
+
+    <!-- Search Bar -->
+    <section class="mt-2">
+        <div class="relative flex items-center">
+            <span class="material-symbols-outlined absolute left-3.5 text-outline pointer-events-none text-lg">search</span>
+            <input class="w-full h-11 pl-10 pr-4 bg-surface-container-lowest border border-outline-variant/40 rounded-full text-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10 transition-all shadow-xs" 
+                   placeholder="Search your expedition chats..." 
+                   type="text"
+                   @bind="searchKeyword"
+                   @bind:event="oninput" />
+        </div>
+    </section>
+
+    <!-- Filter Tabs (Active vs Past Expeditions) -->
+    <section class="flex items-center gap-2 pt-1">
+        <button type="button" 
+                class="px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all @(activeTab == "Active" ? "bg-primary text-white shadow-xs" : "bg-surface-container-low text-on-surface-variant hover:bg-surface-container")"
+                @onclick='() => activeTab = "Active"'>
+            Active Trips (@activeCount)
+        </button>
+        <button type="button" 
+                class="px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all @(activeTab == "Past" ? "bg-primary text-white shadow-xs" : "bg-surface-container-low text-on-surface-variant hover:bg-surface-container")"
+                @onclick='() => activeTab = "Past"'>
+            Past Expeditions (@pastCount)
+        </button>
+    </section>
+
+    <!-- Trip Chat List -->
+    <section class="space-y-3 pt-1">
+        @if (isLoading)
+        {
+            <div class="flex flex-col items-center justify-center py-16 text-on-surface-variant gap-2">
+                <div class="w-7 h-7 border-3 border-primary border-t-transparent rounded-full animate-spin"></div>
+                <span class="text-xs">Loading expedition chats...</span>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="bg-surface-container-lowest border border-error/20 rounded-2xl p-8 text-center space-y-3 shadow-xs">
+                <span class="material-symbols-outlined text-error text-3xl">cloud_off</span>
+                <p class="text-xs text-error font-semibold">@errorMessage</p>
+                <button type="button" @onclick="LoadConversationsAsync" class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-xs hover:bg-primary/90 active:scale-95 transition-all">
+                    Retry
+                </button>
+            </div>
+        }
+        else if (filteredConversations.Count == 0)
+        {
+            <div class="bg-surface-container-lowest border border-outline-variant/30 rounded-2xl p-8 text-center space-y-3 shadow-xs">
+                <div class="w-14 h-14 rounded-full bg-surface-container mx-auto flex items-center justify-center text-primary">
+                    <span class="material-symbols-outlined text-3xl">explore_off</span>
+                </div>
+                <div>
+                    <h3 class="text-sm font-bold text-on-surface">No @activeTab.ToLower() trip chats</h3>
+                    <p class="text-xs text-on-surface-variant max-w-xs mx-auto mt-1 leading-relaxed">
+                        @if (activeTab == "Active")
+                        {
+                            <span>When you book a confirmed trip with an eco-tour agency, your expedition group chat will automatically appear here.</span>
+                        }
+                        else
+                        {
+                            <span>You do not have any past or archived expedition chats yet.</span>
+                        }
+                    </p>
+                </div>
+
+                @if (activeTab == "Active")
+                {
+                    <button type="button" 
+                            class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-xs hover:bg-primary/90 active:scale-95 transition-all inline-flex items-center gap-1.5 mt-2"
+                            @onclick='() => Navigation.NavigateTo("/explore")'>
+                        <span class="material-symbols-outlined text-sm">travel_explore</span>
+                        <span>Explore Trips</span>
+                    </button>
+                }
+            </div>
+        }
+        else
+        {
+            @foreach (var chat in filteredConversations)
+            {
+                <TripChatCard Conversation="@chat" OnClick="OpenChat" />
+            }
+        }
+    </section>
+</div>
+
+@code {
+    private List<TripConversationModel> conversations = new();
+    private string searchKeyword = string.Empty;
+    private string activeTab = "Active";
+    private bool isLoading = true;
+    private string? errorMessage = null;
+
+    private int activeCount => conversations.Count(c => !c.HasEnded && c.Status == "Active");
+    private int pastCount => conversations.Count(c => c.HasEnded || c.Status != "Active");
+
+    private List<TripConversationModel> filteredConversations
+    {
+        get
+        {
+            var list = conversations.AsEnumerable();
+
+            if (activeTab == "Active")
+            {
+                list = list.Where(c => !c.HasEnded && c.Status == "Active");
+            }
+            else
+            {
+                list = list.Where(c => c.HasEnded || c.Status != "Active");
+            }
+
+            if (!string.IsNullOrWhiteSpace(searchKeyword))
+            {
+                var term = searchKeyword.Trim();
+                list = list.Where(c => c.GroupName.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return list.OrderByDescending(c => c.StartDate).ToList();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadConversationsAsync();
+    }
+
+    private async Task LoadConversationsAsync()
+    {
+        var user = AuthService.CurrentUser;
+        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        {
+            isLoading = false;
+            return;
+        }
+
+        try
+        {
+            isLoading = true;
+            errorMessage = null;
+            conversations = await ChatService.GetMyTripConversationsAsync(user.GoogleUserId);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading trip chats: {ex.Message}");
+            errorMessage = "Unable to load chats. Please check your internet connection.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void OpenChat(TripConversationModel conversation)
+    {
+        Navigation.NavigateTo($"/chat/{conversation.ConversationId}");
+    }
+}

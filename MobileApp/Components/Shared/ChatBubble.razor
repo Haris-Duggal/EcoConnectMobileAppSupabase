@@ -1,0 +1,44 @@
+@namespace MobileApp.Components.Shared
+@using Models.Chat
+
+<div class="flex items-end gap-2 mb-3 @(Message.IsMe ? "justify-end" : "justify-start")">
+    @if (!Message.IsMe)
+    {
+        <div class="shrink-0 mb-1">
+            @if (!string.IsNullOrEmpty(Message.SenderAvatar))
+            {
+                <img src="@Message.SenderAvatar" alt="@Message.SenderName" class="w-8 h-8 rounded-full object-cover ring-1 ring-outline-variant/30" />
+            }
+            else
+            {
+                <div class="w-8 h-8 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center text-xs font-bold ring-1 ring-outline-variant/30">
+                    @(string.IsNullOrWhiteSpace(Message.SenderName) ? "T" : Message.SenderName.Substring(0, 1).ToUpper())
+                </div>
+            }
+        </div>
+    }
+
+    <div class="flex flex-col @(Message.IsMe ? "items-end" : "items-start") max-w-[78%]">
+        @if (!Message.IsMe && !string.IsNullOrEmpty(Message.SenderName))
+        {
+            <span class="text-[11px] font-semibold text-on-surface-variant mb-1 px-1">
+                @Message.SenderName
+            </span>
+        }
+
+        <div class="px-3.5 py-2.5 rounded-2xl shadow-sm text-body-md break-words whitespace-pre-wrap leading-relaxed @(Message.IsMe 
+            ? "bg-primary text-white rounded-br-xs" 
+            : "bg-surface-container-high text-on-surface border border-outline-variant/20 rounded-bl-xs")">
+            @Message.Content
+        </div>
+
+        <span class="text-[10px] text-outline mt-1 px-1">
+            @Message.FormattedTime
+        </span>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public ChatMessageModel Message { get; set; } = default!;
+}

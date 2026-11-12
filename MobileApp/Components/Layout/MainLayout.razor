@@ -1,0 +1,184 @@
+@inherits LayoutComponentBase
+@using MobileApp.Services
+@inject AppStateService AppState
+@inject NavigationManager Navigation
+@inject global::IServices.IAuthService AuthService
+@inject global::IServices.ITouristService TouristService
+@inject global::IServices.IAgencyService AgencyService
+@implements IDisposable
+
+<div class="flex flex-col h-[100dvh] w-full overflow-hidden bg-background">
+    <!-- Top App Bar -->
+    <header class="w-full shrink-0 z-30 flex items-center justify-between px-screen-edge-mobile bg-surface/95 backdrop-blur-md shadow-sm border-b border-outline-variant/20" style="padding-top: max(0.5rem, env(safe-area-inset-top)); padding-bottom: 0.5rem; min-height: calc(3.5rem + env(safe-area-inset-top));">
+        <div class="flex items-center gap-space-xs">
+            <span class="material-symbols-outlined text-primary text-2xl select-none" style="font-variation-settings: 'FILL' 1;">eco</span>
+            <span class="text-headline-sm font-headline-sm font-bold text-primary tracking-tight">ECO Connect</span>
+        </div>
+
+        @if (AuthService.IsLoggedIn)
+        {
+            <div class="flex items-center gap-2">
+                @if (IsAgencyPostsPage)
+                {
+                    <!-- Plus Button for Posts & Stories -->
+                    <button type="button" 
+                            @onclick="() => AppState.TriggerCreatePostClick()" 
+                            aria-label="Create post or story" 
+                            class="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-xs active:scale-95 transition-transform" 
+                            title="Create">
+                        <span class="material-symbols-outlined text-xl">add</span>
+                    </button>
+                }
+
+                @if (IsProfilePage)
+                {
+                    <!-- Hamburger Menu Button (Positioned at right side on Profile pages) -->
+                    <button type="button" 
+                            @onclick="() => AppState.TriggerProfileMenuClick()" 
+                            aria-label="Open menu" 
+                            class="w-10 h-10 rounded-full bg-surface-container flex items-center justify-center text-primary shadow-xs border border-outline-variant/30 active:scale-95 transition-transform hover:bg-surface-container-high"
+                            title="Menu">
+                        <span class="material-symbols-outlined text-2xl">menu</span>
+                    </button>
+                }
+                else
+                {
+                    <!-- Clickable Profile Avatar Button -->
+                    <button type="button" 
+                            @onclick="NavigateToProfile" 
+                            aria-label="Profile" 
+                            class="w-10 h-10 rounded-full p-0.5 bg-surface-container border border-outline-variant/40 overflow-hidden active:scale-95 transition-transform shadow-xs"
+                            title="Profile">
+                        <img class="w-full h-full object-cover rounded-full" 
+                             src="@GetAvatarUrl()" 
+                             alt="Profile" />
+                    </button>
+                }
+            </div>
+        }
+    </header>
+
+    <!-- Main Content Area (Strictly between Top Bar and Bottom NavBar) -->
+    <main class="flex-1 min-h-0 w-full overflow-y-auto flex flex-col relative custom-scrollbar">
+        <article class="flex-1 min-h-0 flex flex-col">
+            @Body
+        </article>
+    </main>
+
+    <!-- Bottom Nav Bar -->
+    <footer class="w-full shrink-0 z-30">
+        <BottomNavBar Mode="@AppState.CurrentMode" />
+    </footer>
+</div>
+
+@code {
+    private string _currentPath = string.Empty;
+
+    private bool IsTouristProfile => _currentPath.Equals("profile", StringComparison.OrdinalIgnoreCase);
+    private bool IsAgencyProfile => _currentPath.Equals("agency/profile", StringComparison.OrdinalIgnoreCase);
+    private bool IsProfilePage => IsTouristProfile || IsAgencyProfile;
+    private bool IsAgencyPostsPage => _currentPath.Equals("agency/posts", StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        AppState.OnModeChanged += HandleStateChange;
+        AppState.OnUserDataUpdated += HandleStateChange;
+        Navigation.LocationChanged += HandleLocationChanged;
+
+        UpdateCurrentPath();
+        await LoadUserDataIfNeededAsync();
+    }
+
+    private void HandleStateChange()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        UpdateCurrentPath();
+        _ = LoadUserDataIfNeededAsync();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void UpdateCurrentPath()
+    {
+        var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
+        var idx = relative.IndexOfAny(new[] { '?', '#' });
+        _currentPath = (idx >= 0 ? relative[..idx] : relative).Trim('/');
+    }
+
+    private async Task LoadUserDataIfNeededAsync()
+    {
+        try
+        {
+            var user = AuthService.CurrentUser;
+            if (user == null || string.IsNullOrEmpty(user.GoogleUserId)) return;
+
+            if (AppState.CurrentMode == AppMode.Tourist)
+            {
+                if (string.IsNullOrEmpty(AppState.TouristAvatarUrl))
+                {
+                    var profile = await TouristService.GetProfileAsync(user.GoogleUserId);
+                    if (profile != null)
+                    {
+                        AppState.SetTouristInfo(profile.ProfileImageUrl, profile.FullName ?? user.FullName);
+                    }
+                }
+            }
+            else
+            {
+                if (string.IsNullOrEmpty(AppState.AgencyLogoUrl))
+                {
+                    var agency = await AgencyService.GetAgencyProfileAsync(user.GoogleUserId);
+                    if (agency != null)
+                    {
+                        AppState.SetAgencyInfo(agency.LogoUrl, agency.AgencyName);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading user data in layout: {ex.Message}");
+        }
+    }
+
+    private string GetAvatarUrl()
+    {
+        var user = AuthService.CurrentUser;
+        var name = AppState.UserDisplayName ?? user?.FullName ?? "User";
+
+        if (AppState.CurrentMode == AppMode.Tourist)
+        {
+            if (!string.IsNullOrEmpty(AppState.TouristAvatarUrl))
+                return AppState.TouristAvatarUrl;
+        }
+        else
+        {
+            if (!string.IsNullOrEmpty(AppState.AgencyLogoUrl))
+                return AppState.AgencyLogoUrl;
+        }
+
+        return $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(name)}&background=ccebc7&color=07251a";
+    }
+
+    private void NavigateToProfile()
+    {
+        if (AppState.CurrentMode == AppMode.Agency)
+        {
+            Navigation.NavigateTo("/agency/profile");
+        }
+        else
+        {
+            Navigation.NavigateTo("/profile");
+        }
+    }
+
+    public void Dispose()
+    {
+        AppState.OnModeChanged -= HandleStateChange;
+        AppState.OnUserDataUpdated -= HandleStateChange;
+        Navigation.LocationChanged -= HandleLocationChanged;
+    }
+}

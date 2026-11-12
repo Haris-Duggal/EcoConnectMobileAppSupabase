@@ -1,0 +1,274 @@
+@page "/trips"
+@using Models
+@using IServices
+@inject IAuthService AuthService
+@inject IBookingService BookingService
+@inject ITourService TourService
+@inject IChatService ChatService
+@inject NavigationManager Navigation
+
+<PageTitle>EcoConnect - My Trips</PageTitle>
+
+@if (_isLoading)
+{
+    <div class="flex justify-center items-center h-full py-20">
+        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+    </div>
+}
+else if (!string.IsNullOrEmpty(_errorMessage))
+{
+    <div class="flex flex-col items-center justify-center h-full p-8 text-center gap-3">
+        <span class="material-symbols-outlined text-error text-4xl">cloud_off</span>
+        <p class="text-error font-medium text-sm">@_errorMessage</p>
+        <button @onclick="LoadTripsAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+            Retry
+        </button>
+    </div>
+}
+else
+{
+    <div class="py-4 pb-6 px-screen-edge-mobile max-w-md mx-auto w-full space-y-space-2xl">
+        @if (!string.IsNullOrEmpty(_itineraryError))
+        {
+            <div class="p-3 rounded-2xl bg-error/10 border border-error/20 text-error text-xs font-semibold flex items-center justify-between animate-fade-in shadow-xs">
+                <div class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-[18px]">error</span>
+                    <span>@_itineraryError</span>
+                </div>
+                <button type="button" @onclick="() => _itineraryError = null" class="text-error/70 hover:text-error">
+                    <span class="material-symbols-outlined text-[16px]">close</span>
+                </button>
+            </div>
+        }
+
+        <!-- 1. Upcoming Registered Trips Section -->
+        <section class="space-y-space-sm">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-space-xs">
+                    <span class="material-symbols-outlined text-primary text-[20px]">calendar_clock</span>
+                    <h2 class="text-headline-sm font-headline-sm text-primary">Upcoming Registered Trips</h2>
+                </div>
+                <span class="text-label-sm font-label-sm px-space-xs py-0.5 rounded-full bg-secondary-container text-on-secondary-container">@_upcomingTrips.Count Active</span>
+            </div>
+            
+            @if (_upcomingTrips.Any())
+            {
+                @foreach (var trip in _upcomingTrips)
+                {
+                    <article class="bg-surface-container-lowest rounded-[20px] overflow-hidden border border-outline-variant/30 shadow-sm mb-4">
+                        <div class="relative h-44 w-full">
+                            <img class="w-full h-full object-cover" src="@(string.IsNullOrEmpty(trip.CoverImage) ? "https://images.unsplash.com/photo-1596700030107-531eec4d57c5?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=60" : trip.CoverImage)" />
+                            <div class="absolute inset-0 bg-gradient-to-t from-primary/80 via-transparent to-transparent"></div>
+                            <div class="absolute top-3 left-3 right-3 flex items-center justify-between">
+                                <span class="inline-flex items-center gap-1 px-space-xs py-1 rounded-full bg-surface/90 backdrop-blur-md text-primary text-label-sm font-label-sm shadow-sm">
+                                    <span class="material-symbols-outlined text-[15px] text-error">timer</span>
+                                    @(trip.StartDate.HasValue ? $"Starts {trip.StartDate.Value.ToString("MMM dd")}" : "Upcoming")
+                                </span>
+                            </div>
+                            <div class="absolute bottom-3 left-3 right-3 text-on-primary">
+                                <h3 class="text-headline-md font-headline-md font-bold tracking-tight">@trip.Title</h3>
+                                <p class="text-label-md font-label-md opacity-90 flex items-center gap-1">
+                                    <span class="material-symbols-outlined text-[14px]">route</span>
+                                    EcoConnect Verified
+                                </p>
+                            </div>
+                        </div>
+                        <div class="p-space-md space-y-space-md">
+                            <div class="grid grid-cols-2 gap-space-xs pt-space-2xs">
+                                <button class="h-[44px] rounded-full bg-primary-container text-on-primary flex items-center justify-center gap-1.5 text-label-md font-label-md active:scale-95 transition-transform shadow-sm" type="button" @onclick="() => OpenItineraryAsync(trip)">
+                                    <span class="material-symbols-outlined text-[18px]">map</span>
+                                    <span>View Itinerary</span>
+                                </button>
+                                <button class="h-[44px] rounded-full bg-surface-container-high text-primary flex items-center justify-center gap-1.5 text-label-md font-label-md active:scale-95 transition-transform border border-outline-variant/40" type="button" @onclick="() => OpenTripAnnouncementsAsync(trip)">
+                                    <span class="material-symbols-outlined text-[18px]">campaign</span>
+                                    <span>Announcements</span>
+                                </button>
+                            </div>
+                        </div>
+                    </article>
+                }
+            }
+            else
+            {
+                <div class="text-center py-6">
+                    <p class="text-on-surface-variant font-body-sm">No upcoming trips. Find your next adventure below!</p>
+                </div>
+            }
+        </section>
+
+        <!-- 3. Completed Trips Section -->
+        <section class="space-y-space-sm">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h2 class="text-headline-sm font-headline-sm text-primary">Completed Trips</h2>
+                    <p class="text-body-sm font-body-sm text-on-surface-variant">Your stamped environmental passport</p>
+                </div>
+                <button class="text-label-md font-label-md text-secondary hover:underline" type="button">View All</button>
+            </div>
+            
+            <div class="flex gap-space-md overflow-x-auto custom-scrollbar -mx-screen-edge-mobile px-screen-edge-mobile pb-2 snap-x snap-mandatory">
+                @if (_completedTrips.Any())
+                {
+                    @foreach (var trip in _completedTrips)
+                    {
+                        <article class="min-w-[240px] max-w-[240px] snap-start bg-surface-container-lowest rounded-[20px] overflow-hidden border border-outline-variant/30 shadow-sm shrink-0">
+                            <div class="relative h-32 w-full">
+                                <img class="w-full h-full object-cover" src="@(string.IsNullOrEmpty(trip.CoverImage) ? "https://images.unsplash.com/photo-1588614959060-4d144f28b207?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=60" : trip.CoverImage)" />
+                                <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-surface/90 backdrop-blur-md text-primary text-label-sm font-label-sm flex items-center gap-1">
+                                    <span class="material-symbols-outlined text-[13px] text-secondary">eco</span>
+                                    Completed
+                                </span>
+                            </div>
+                            <div class="p-space-sm space-y-1">
+                                <h3 class="text-headline-sm font-headline-sm text-on-surface text-[15px] leading-tight line-clamp-1">@trip.Title</h3>
+                                <p class="text-body-sm font-body-sm text-on-surface-variant flex items-center gap-1">
+                                    <span class="material-symbols-outlined text-[14px]">event</span>
+                                    @(trip.StartDate?.ToString("MMM yyyy") ?? "Past")
+                                </p>
+                            </div>
+                        </article>
+                    }
+                }
+                else
+                {
+                    <p class="text-body-sm text-on-surface-variant py-4">No completed trips yet.</p>
+                }
+            </div>
+        </section>
+
+        <!-- 4. Promoted / Suggested Trips Section -->
+        <section class="space-y-space-sm">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h2 class="text-headline-sm font-headline-sm text-primary">Promoted &amp; Suggested Tours</h2>
+                    <p class="text-body-sm font-body-sm text-on-surface-variant">Verified eco-routes led by indigenous guides</p>
+                </div>
+            </div>
+            <div class="space-y-space-sm">
+                @if (_suggestedTours != null && _suggestedTours.Any())
+                {
+                    @foreach (var tour in _suggestedTours.Take(3))
+                    {
+                        <div class="bg-surface-container-lowest rounded-[20px] p-space-sm flex items-center gap-space-sm border border-outline-variant/30 shadow-sm cursor-pointer" @onclick='() => Navigation.NavigateTo("/market")'>
+                            <div class="w-20 h-20 rounded-xl overflow-hidden shrink-0 relative">
+                                <img class="w-full h-full object-cover" src="@(string.IsNullOrEmpty(tour.CoverImage) ? "https://ui-avatars.com/api/?name=Eco&background=random" : tour.CoverImage)" />
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <div class="flex items-center gap-1.5 mb-0.5">
+                                    <span class="text-label-sm font-label-sm text-on-surface-variant">@((tour.EndDate - tour.StartDate).Days + 1) Days</span>
+                                </div>
+                                <h3 class="text-headline-sm font-headline-sm text-[16px] text-on-surface truncate">@tour.Title</h3>
+                                <p class="text-body-sm font-body-sm text-on-surface-variant truncate">@tour.AgencyName</p>
+                                <p class="text-label-md font-label-md text-primary mt-1 font-bold">From PKR @tour.Price.ToString("N0") <span class="font-normal text-on-surface-variant text-label-sm">/ person</span></p>
+                            </div>
+                            <button class="w-9 h-9 rounded-full bg-surface-container-high flex items-center justify-center text-primary active:scale-95 transition-transform shrink-0" type="button">
+                                <span class="material-symbols-outlined text-[20px]">chevron_right</span>
+                            </button>
+                        </div>
+                    }
+                }
+            </div>
+        </section>
+    </div>
+}
+
+<MobileApp.Components.Shared.TourDetailsModal @bind-IsVisible="_isDetailsModalVisible" Details="_selectedTourDetails" />
+
+@code {
+    private bool _isLoading = true;
+    private List<BookingResponseModel> _upcomingTrips = new();
+    private List<BookingResponseModel> _completedTrips = new();
+    private List<TourPackageModel> _suggestedTours = new();
+    private bool _isDetailsModalVisible = false;
+    private TourDetailsModel? _selectedTourDetails;
+    private string? _errorMessage = null;
+    private string? _itineraryError = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTripsAsync();
+    }
+
+    private async Task LoadTripsAsync()
+    {
+        _isLoading = true;
+        _errorMessage = null;
+
+        try
+        {
+            var user = AuthService.CurrentUser;
+            if (user != null)
+            {
+                var allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
+                _upcomingTrips = allBookings.Where(b => b.Status != "Completed" && b.Status != "Cancelled").ToList();
+                _completedTrips = allBookings.Where(b => b.Status == "Completed").ToList();
+            }
+            
+            _suggestedTours = await TourService.GetFeaturedToursAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading trips: {ex.Message}");
+            _errorMessage = "Unable to load your trips. Please check your internet connection.";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task OpenItineraryAsync(BookingResponseModel trip)
+    {
+        _itineraryError = null;
+        if (!trip.ScheduleId.HasValue)
+        {
+            _itineraryError = "No schedule found for this trip.";
+            return;
+        }
+
+        try
+        {
+            _selectedTourDetails = await TourService.GetTourDetailsAsync(trip.ScheduleId.Value);
+            if (_selectedTourDetails != null)
+            {
+                _isDetailsModalVisible = true;
+            }
+            else
+            {
+                _itineraryError = "Itinerary details could not be loaded.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading tour details: {ex.Message}");
+            _itineraryError = "Network error loading itinerary. Please try again.";
+        }
+    }
+
+    private async Task OpenTripAnnouncementsAsync(BookingResponseModel trip)
+    {
+        var user = AuthService.CurrentUser;
+        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        {
+            Navigation.NavigateTo("/messages");
+            return;
+        }
+
+        try
+        {
+            var convs = await ChatService.GetMyTripConversationsAsync(user.GoogleUserId);
+            var match = convs.FirstOrDefault(c => c.ScheduleId == trip.ScheduleId);
+            if (match != null && match.ConversationId > 0)
+            {
+                Navigation.NavigateTo($"/chat/{match.ConversationId}");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error finding trip chat: {ex.Message}");
+        }
+
+        Navigation.NavigateTo("/messages");
+    }
+}

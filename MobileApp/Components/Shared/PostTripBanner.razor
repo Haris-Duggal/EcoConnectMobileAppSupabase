@@ -1,0 +1,70 @@
+@namespace MobileApp.Components.Shared
+@using Models.Chat
+
+@if (Conversation.HasEnded && Conversation.Status == "Active")
+{
+    @if (Conversation.IsAdmin)
+    {
+        <div class="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 mb-3 shadow-xs">
+            <div class="flex items-start gap-2.5 mb-2.5">
+                <span class="material-symbols-outlined text-amber-600 text-xl shrink-0 mt-0.5">event_available</span>
+                <div>
+                    <h4 class="text-sm font-bold text-amber-700">Trip Concluded</h4>
+                    <p class="text-xs text-amber-800/90 leading-relaxed mt-0.5">
+                        As the organizer, you can save these chat messages to the permanent cloud archive for your group, or discard and clear local storage.
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 pt-1 border-t border-amber-500/20">
+                <button type="button" 
+                        class="flex-1 py-1.5 px-3 rounded-xl bg-primary text-white text-xs font-semibold shadow-xs hover:bg-primary/90 active:scale-95 transition-all flex items-center justify-center gap-1.5"
+                        disabled="@IsProcessing"
+                        @onclick="HandleArchive">
+                    <span class="material-symbols-outlined text-sm">cloud_upload</span>
+                    <span>Save Archive</span>
+                </button>
+                <button type="button" 
+                        class="py-1.5 px-3 rounded-xl bg-surface-container-high text-on-surface-variant text-xs font-medium hover:bg-surface-container-highest active:scale-95 transition-all flex items-center justify-center gap-1 border border-outline-variant/30"
+                        disabled="@IsProcessing"
+                        @onclick="HandleDiscard">
+                    <span class="material-symbols-outlined text-sm">delete_outline</span>
+                    <span>Discard</span>
+                </button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="bg-surface-container-high border border-outline-variant/30 rounded-2xl p-3 mb-3 flex items-center gap-2.5 text-xs text-on-surface-variant">
+            <span class="material-symbols-outlined text-primary text-lg shrink-0">info</span>
+            <span>This expedition has concluded. The chatroom will be archived soon by the trip organizer.</span>
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public TripConversationModel Conversation { get; set; } = default!;
+
+    [Parameter]
+    public bool IsProcessing { get; set; }
+
+    [Parameter]
+    public EventCallback OnArchive { get; set; }
+
+    [Parameter]
+    public EventCallback OnDiscard { get; set; }
+
+    private async Task HandleArchive()
+    {
+        if (OnArchive.HasDelegate)
+            await OnArchive.InvokeAsync();
+    }
+
+    private async Task HandleDiscard()
+    {
+        if (OnDiscard.HasDelegate)
+            await OnDiscard.InvokeAsync();
+    }
+}

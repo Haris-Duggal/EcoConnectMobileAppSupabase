@@ -1,0 +1,114 @@
+@page "/agency/packages/{PackageId}/schedules"
+@using Models.Package
+@using IServices
+@inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
+@inject IAuthService AuthService
+@inject IScheduleService ScheduleService
+
+<PageTitle>EcoConnect - Package Schedules</PageTitle>
+
+<div class="w-full mx-auto py-4 pb-6 px-screen-edge-mobile flex-1 flex flex-col bg-surface">
+    
+    <!-- Header -->
+    <div class="flex items-center justify-between mt-space-md mb-space-lg">
+        <div class="flex items-center gap-3">
+            <button @onclick="GoBack" class="w-10 h-10 rounded-full bg-surface-container flex items-center justify-center text-primary shadow-sm border border-outline-variant active:scale-95 transition-transform">
+                <span class="material-symbols-outlined">arrow_back</span>
+            </button>
+            <div>
+                <h1 class="text-headline-md font-headline-md font-bold text-primary tracking-tight">Schedules</h1>
+                <p class="text-body-sm text-on-surface-variant">View active dates</p>
+            </div>
+        </div>
+    </div>
+
+    @if (_isLoading)
+    {
+        <div class="flex justify-center my-8">
+            <div class="w-8 h-8 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
+        </div>
+    }
+    else
+    {
+        <div class="flex flex-col gap-4">
+            @foreach (var schedule in _schedules)
+            {
+                <div class="bg-surface-container rounded-2xl shadow-sm border border-surface-variant overflow-hidden p-4 relative">
+                    
+                    @if (schedule.IsCancelled)
+                    {
+                        <div class="absolute top-4 right-4 bg-error-container text-on-error-container px-2 py-1 rounded text-label-sm font-bold">CANCELLED</div>
+                    }
+                    else if (schedule.CompletedAt.HasValue)
+                    {
+                        <div class="absolute top-4 right-4 bg-green-100 text-green-700 px-2 py-1 rounded text-label-sm font-bold">COMPLETED</div>
+                    }
+                    else
+                    {
+                        <div class="absolute top-4 right-4 bg-primary-container text-on-primary-container px-2 py-1 rounded text-label-sm font-bold">ACTIVE</div>
+                    }
+
+                    <div class="flex flex-col gap-2">
+                        <div class="flex items-center gap-2 text-primary font-bold">
+                            <span class="material-symbols-outlined">calendar_today</span>
+                            @schedule.StartDate.ToString("MMM dd, yyyy") at @DateTime.Today.Add(schedule.StartTime).ToString("hh:mm tt")
+                        </div>
+                        <div class="flex items-center gap-2 text-on-surface-variant text-sm">
+                            <span class="material-symbols-outlined text-[16px]">group</span>
+                            Capacity: @schedule.MaxParticipants pax
+                        </div>
+                        <div class="flex items-center gap-2 text-on-surface-variant text-sm">
+                            <span class="material-symbols-outlined text-[16px]">payments</span>
+                            PKR @schedule.BasePrice.ToString("N0")
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(schedule.SpecialNotes))
+                        {
+                            <div class="mt-2 text-body-sm text-on-surface-variant italic bg-surface-container-low p-2 rounded-lg border border-outline-variant/30">
+                                "@schedule.SpecialNotes"
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
+            @if (!_schedules.Any())
+            {
+                <div class="text-center py-10">
+                    <p class="text-on-surface-variant">No schedules found for this package.</p>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string PackageId { get; set; } = string.Empty;
+
+    private List<ScheduleResponseModel> _schedules = new();
+    private bool _isLoading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AppState.CanSwitchToAgency)
+        {
+            Navigation.NavigateTo("/home");
+            return;
+        }
+
+        var agencyId = AuthService.CurrentUser?.AgencyId;
+        if (!string.IsNullOrEmpty(agencyId))
+        {
+            var allSchedules = await ScheduleService.GetAgencySchedulesAsync(agencyId);
+            _schedules = allSchedules.Where(s => s.PackageId == PackageId).OrderBy(s => s.StartDate).ToList();
+        }
+        
+        _isLoading = false;
+    }
+
+    private void GoBack()
+    {
+        Navigation.NavigateTo("/agency/packages");
+    }
+}

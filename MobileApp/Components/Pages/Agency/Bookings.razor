@@ -1,0 +1,600 @@
+@page "/agency/bookings"
+@namespace MobileApp.Components.Pages.Agency
+@using Models.Booking
+@using Models.Chat
+@using IServices
+@inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
+@inject IAuthService AuthService
+@inject IScheduleService ScheduleService
+@inject IBookingService BookingService
+@inject IChatService ChatService
+@inject IAgencyService AgencyService
+
+<PageTitle>EcoConnect - Agency Bookings</PageTitle>
+
+<div class="w-full mx-auto py-4 pb-6 px-screen-edge-mobile flex-1 flex flex-col bg-surface">
+    <!-- Header -->
+    <div class="flex items-center justify-between mt-space-md mb-space-sm">
+        <div>
+            <h1 class="text-headline-md font-headline-md font-bold text-primary tracking-tight">Bookings</h1>
+            <p class="text-body-sm text-on-surface-variant">Approve reservations to grant group chat access.</p>
+        </div>
+        <div class="flex items-center gap-1 bg-surface-container-low p-1 rounded-full shadow-xs border border-outline-variant/30">
+            <button type="button" 
+                    class="px-3 py-1 rounded-full text-label-sm font-bold transition-all @(_activeTab == "Upcoming" ? "bg-primary text-on-primary shadow-xs" : "text-primary hover:bg-surface-container")" 
+                    @onclick='() => _activeTab = "Upcoming"'>
+                Upcoming
+            </button>
+            <button type="button" 
+                    class="px-3 py-1 rounded-full text-label-sm font-bold transition-all @(_activeTab == "Past" ? "bg-primary text-on-primary shadow-xs" : "text-primary hover:bg-surface-container")" 
+                    @onclick='() => _activeTab = "Past"'>
+                Past
+            </button>
+        </div>
+    </div>
+
+    <!-- Alert / Toast Banner -->
+    @if (!string.IsNullOrEmpty(_statusMessage))
+    {
+        <div class="mb-3 p-3 rounded-2xl flex items-center justify-between gap-2 shadow-xs animate-fade-in @(_isSuccessMessage ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-800" : "bg-rose-500/15 border border-rose-500/30 text-rose-800")">
+            <div class="flex items-center gap-2 text-xs font-semibold">
+                <span class="material-symbols-outlined text-base">@(_isSuccessMessage ? "check_circle" : "error")</span>
+                <span>@_statusMessage</span>
+            </div>
+            <button type="button" class="text-current opacity-70 hover:opacity-100" @onclick="() => _statusMessage = null">
+                <span class="material-symbols-outlined text-sm">close</span>
+            </button>
+        </div>
+    }
+
+    <!-- Search Input -->
+    <div class="relative flex items-center mb-2.5">
+        <span class="material-symbols-outlined absolute left-3.5 text-outline pointer-events-none text-lg">search</span>
+        <input class="w-full h-10 pl-10 pr-4 bg-surface-container-lowest border border-outline-variant/40 rounded-full text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all shadow-xs" 
+               placeholder="Search by traveler name, email, or tour..." 
+               type="text"
+               @bind="_searchKeyword"
+               @bind:event="oninput" />
+    </div>
+
+    <!-- Status Filters (Pending, Confirmed, Cancelled) -->
+    <div class="flex items-center gap-1.5 overflow-x-auto pb-1 mb-3 custom-scrollbar text-xs">
+        <button type="button" 
+                class="px-3 py-1 rounded-full font-semibold shrink-0 transition-all @(_statusFilter == "Pending" ? "bg-amber-500 text-white shadow-xs" : "bg-amber-500/10 text-amber-700 hover:bg-amber-500/20")"
+                @onclick='() => _statusFilter = "Pending"'>
+            Pending (@PendingCount)
+        </button>
+        <button type="button" 
+                class="px-3 py-1 rounded-full font-semibold shrink-0 transition-all @(_statusFilter == "Confirmed" ? "bg-emerald-600 text-white shadow-xs" : "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20")"
+                @onclick='() => _statusFilter = "Confirmed"'>
+            Confirmed (@ConfirmedCount)
+        </button>
+        <button type="button" 
+                class="px-3 py-1 rounded-full font-semibold shrink-0 transition-all @(_statusFilter == "Cancelled" ? "bg-rose-600 text-white shadow-xs" : "bg-rose-500/10 text-rose-700 hover:bg-rose-500/20")"
+                @onclick='() => _statusFilter = "Cancelled"'>
+            Cancelled (@CancelledCount)
+        </button>
+    </div>
+
+    @if (_isLoading)
+    {
+        <div class="flex flex-col items-center justify-center my-12 text-on-surface-variant gap-2">
+            <div class="w-8 h-8 rounded-full border-3 border-primary border-t-transparent animate-spin"></div>
+            <span class="text-xs">Loading agency bookings...</span>
+        </div>
+    }
+    else
+    {
+        <!-- Booking Cards List -->
+        <div class="flex flex-col gap-3">
+            @foreach (var booking in GetFilteredBookings())
+            {
+                <div class="bg-surface-container-lowest rounded-2xl p-4 shadow-xs border border-outline-variant/30 hover:border-primary/30 transition-all">
+                    <!-- Top Row: Traveler info & Status Badge -->
+                    <div class="flex justify-between items-start gap-2 mb-2.5">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <img src="@GetAvatarUrl(booking.FullName)" class="w-10 h-10 rounded-full object-cover ring-1 ring-outline-variant/20 shrink-0" />
+                            <div class="min-w-0">
+                                <div class="text-title-sm font-bold text-on-surface truncate">
+                                    @(string.IsNullOrEmpty(booking.FullName) ? "Traveler" : booking.FullName)
+                                </div>
+                                <div class="text-xs text-on-surface-variant truncate">
+                                    @booking.EmailAddress
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 flex items-center gap-1 @GetStatusBadgeClass(booking.Status)">
+                            @if (IsStatusConfirmed(booking.Status))
+                            {
+                                <span class="material-symbols-outlined text-xs">check_circle</span>
+                                <span>CONFIRMED</span>
+                            }
+                            else if (IsStatusCancelled(booking.Status))
+                            {
+                                <span class="material-symbols-outlined text-xs">cancel</span>
+                                <span>CANCELLED</span>
+                            }
+                            else
+                            {
+                                <span class="material-symbols-outlined text-xs">hourglass_top</span>
+                                <span>PENDING</span>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Tour & Schedule info -->
+                    <div class="border-t border-outline-variant/20 pt-2.5 flex flex-col gap-1.5 text-xs text-on-surface-variant">
+                        <div class="text-sm font-bold text-primary truncate">
+                            @(string.IsNullOrWhiteSpace(booking.Title) ? "Expedition Tour" : booking.Title)
+                        </div>
+
+                        <div class="flex items-center justify-between flex-wrap gap-2 text-label-sm">
+                            <div class="flex items-center gap-1">
+                                <span class="material-symbols-outlined text-sm text-secondary">calendar_month</span>
+                                <span>@(booking.StartDate?.ToString("MMM dd, yyyy") ?? "Scheduled Tour")</span>
+                                @if (booking.StartTime.HasValue)
+                                {
+                                    <span>at @DateTime.Today.Add(booking.StartTime.Value).ToString("hh:mm tt")</span>
+                                }
+                            </div>
+
+                            <div class="flex items-center gap-1 font-bold text-on-surface">
+                                <span class="material-symbols-outlined text-sm text-primary">payments</span>
+                                <span>PKR @booking.TotalAmount.ToString("N0")</span>
+                            </div>
+                        </div>
+
+                        @if (!string.IsNullOrEmpty(booking.PhoneNumber))
+                        {
+                            <div class="flex items-center gap-1 text-[11px] text-on-surface-variant/80">
+                                <span class="material-symbols-outlined text-xs">phone</span>
+                                <span>@booking.PhoneNumber</span>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Status Explanation Strip -->
+                    @if (IsStatusConfirmed(booking.Status))
+                    {
+                        <div class="mt-2.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-800 flex items-center gap-1.5 font-medium">
+                            <span class="material-symbols-outlined text-sm text-emerald-600">groups</span>
+                            <span>Traveler is active in the expedition group chatroom.</span>
+                        </div>
+                    }
+                    else if (IsStatusPending(booking.Status))
+                    {
+                        <div class="mt-2.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 flex items-center gap-1.5 font-medium">
+                            <span class="material-symbols-outlined text-sm text-amber-600">info</span>
+                            <span>Approve this booking to add the traveler to the expedition group chat.</span>
+                        </div>
+                    }
+
+                    <!-- Action Buttons -->
+                    <div class="mt-3 pt-2.5 border-t border-outline-variant/15 flex items-center gap-2">
+                        @if (IsStatusPending(booking.Status))
+                        {
+                            <button type="button" 
+                                    class="flex-1 py-2 px-3 bg-primary text-white rounded-xl text-xs font-bold shadow-xs hover:bg-primary/90 active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    @onclick='() => UpdateStatusAsync(booking, "Confirmed")'>
+                                @if (_updatingBookingId == booking.BookingId)
+                                {
+                                    <div class="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                                }
+                                else
+                                {
+                                    <span class="material-symbols-outlined text-sm">check_circle</span>
+                                }
+                                <span>Confirm & Add to Chat</span>
+                            </button>
+
+                            <button type="button" 
+                                    class="py-2 px-3 bg-surface-container text-rose-700 hover:bg-rose-500/10 rounded-xl text-xs font-semibold border border-rose-500/20 active:scale-95 transition-all flex items-center justify-center gap-1 disabled:opacity-50"
+                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    @onclick='() => RequestCancelBooking(booking)'>
+                                <span class="material-symbols-outlined text-sm">close</span>
+                                <span>Decline</span>
+                            </button>
+                        }
+                        else if (IsStatusConfirmed(booking.Status))
+                        {
+                            <button type="button" 
+                                    class="flex-1 py-2 px-3 bg-secondary-container text-on-secondary-container rounded-xl text-xs font-bold shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5"
+                                    @onclick='() => OpenTripChatAsync(booking)'>
+                                <span class="material-symbols-outlined text-sm">forum</span>
+                                <span>Open Group Chat</span>
+                            </button>
+
+                            <button type="button" 
+                                    class="py-2 px-3 bg-surface-container text-on-surface-variant hover:text-rose-700 rounded-xl text-xs font-medium border border-outline-variant/30 active:scale-95 transition-all flex items-center justify-center gap-1 disabled:opacity-50"
+                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    @onclick='() => RequestCancelBooking(booking)'>
+                                <span class="material-symbols-outlined text-sm">cancel</span>
+                                <span>Cancel</span>
+                            </button>
+                        }
+                        else if (IsStatusCancelled(booking.Status))
+                        {
+                            <button type="button" 
+                                    class="flex-1 py-2 px-3 bg-primary/10 text-primary hover:bg-primary/20 rounded-xl text-xs font-bold border border-primary/20 active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    @onclick='() => UpdateStatusAsync(booking, "Confirmed")'>
+                                <span class="material-symbols-outlined text-sm">restart_alt</span>
+                                <span>Re-Confirm Booking</span>
+                            </button>
+                        }
+
+                        <button type="button" 
+                                class="py-2 px-3 bg-surface-container-high text-on-surface rounded-xl text-xs font-semibold hover:bg-surface-container-highest active:scale-95 transition-all border border-outline-variant/20"
+                                @onclick="() => OpenDetailsModal(booking)">
+                            Details
+                        </button>
+                    </div>
+                </div>
+            }
+
+            @if (!GetFilteredBookings().Any())
+            {
+                <div class="text-center py-12 px-4 bg-surface-container-lowest border border-outline-variant/30 rounded-2xl space-y-2">
+                    <div class="w-12 h-12 rounded-full bg-surface-container mx-auto flex items-center justify-center text-primary">
+                        <span class="material-symbols-outlined text-2xl">event_busy</span>
+                    </div>
+                    <h3 class="text-sm font-bold text-on-surface">No bookings found</h3>
+                    <p class="text-xs text-on-surface-variant max-w-xs mx-auto">
+                        @if (!string.IsNullOrWhiteSpace(_searchKeyword))
+                        {
+                            <span>No bookings matched your search query "@_searchKeyword".</span>
+                        }
+                        else
+                        {
+                            <span>No @_activeTab.ToLower() bookings currently have status "@_statusFilter".</span>
+                        }
+                    </p>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+<!-- Booking Details Modal -->
+@if (_selectedBooking != null)
+{
+    <div class="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center animate-fade-in p-0 sm:p-4"
+         @onclick="CloseDetailsModal">
+        <div class="bg-surface-container-lowest w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[85vh] flex flex-col shadow-2xl overflow-y-auto custom-scrollbar"
+             @onclick:stopPropagation="true">
+            <div class="flex items-center justify-between pb-3 border-b border-outline-variant/20 mb-3">
+                <div class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-primary">receipt_long</span>
+                    <h3 class="text-base font-bold text-on-surface">Booking #@_selectedBooking.BookingId Details</h3>
+                </div>
+                <button type="button" 
+                        class="w-8 h-8 rounded-full hover:bg-surface-container flex items-center justify-center text-outline"
+                        @onclick="CloseDetailsModal">
+                    <span class="material-symbols-outlined text-lg">close</span>
+                </button>
+            </div>
+
+            <!-- Traveler Section -->
+            <div class="space-y-3 text-xs">
+                <div class="p-3 bg-surface-container-low rounded-xl space-y-1.5">
+                    <div class="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Traveler Information</div>
+                    <div class="text-sm font-semibold text-on-surface">@(_selectedBooking.FullName ?? "Traveler")</div>
+                    <div class="text-on-surface-variant">Email: @(_selectedBooking.EmailAddress ?? "N/A")</div>
+                    <div class="text-on-surface-variant">Phone: @(_selectedBooking.PhoneNumber ?? "Not provided")</div>
+                </div>
+
+                <div class="p-3 bg-surface-container-low rounded-xl space-y-1.5">
+                    <div class="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Tour Details</div>
+                    <div class="text-sm font-semibold text-primary">@(_selectedBooking.Title ?? "Expedition")</div>
+                    <div class="text-on-surface-variant">Date: @(_selectedBooking.StartDate?.ToString("MMMM dd, yyyy") ?? "Scheduled")</div>
+                    @if (_selectedBooking.StartTime.HasValue)
+                    {
+                        <div class="text-on-surface-variant">Departure Time: @DateTime.Today.Add(_selectedBooking.StartTime.Value).ToString("hh:mm tt")</div>
+                    }
+                    <div class="font-bold text-on-surface mt-1">Total Amount: PKR @_selectedBooking.TotalAmount.ToString("N0")</div>
+                    <div class="text-on-surface-variant">Status: <span class="font-semibold text-on-surface">@_selectedBooking.Status</span></div>
+                    <div class="text-on-surface-variant">Payment: <span class="font-semibold text-on-surface">@_selectedBooking.PaymentStatus</span></div>
+                </div>
+
+                @if (IsStatusConfirmed(_selectedBooking.Status))
+                {
+                    <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-emerald-600">forum</span>
+                        <span>This traveler has been synced to the official expedition chat.</span>
+                    </div>
+                }
+
+                <!-- Modal Actions -->
+                <div class="pt-2 flex gap-2">
+                    @if (IsStatusPending(_selectedBooking.Status))
+                    {
+                        <button type="button" 
+                                class="flex-1 py-2.5 bg-primary text-white rounded-xl font-bold shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5"
+                                @onclick='() => UpdateStatusAsync(_selectedBooking, "Confirmed")'>
+                            <span class="material-symbols-outlined text-sm">check_circle</span>
+                            <span>Confirm & Add to Chat</span>
+                        </button>
+                        <button type="button" 
+                                class="py-2.5 px-4 bg-surface-container text-rose-700 rounded-xl font-semibold border border-rose-500/20 active:scale-95 transition-all"
+                                @onclick='() => RequestCancelBooking(_selectedBooking)'>
+                            Decline
+                        </button>
+                    }
+                    else if (IsStatusConfirmed(_selectedBooking.Status))
+                    {
+                        <button type="button" 
+                                class="flex-1 py-2.5 bg-secondary-container text-on-secondary-container rounded-xl font-bold active:scale-95 transition-all flex items-center justify-center gap-1.5"
+                                @onclick='() => OpenTripChatAsync(_selectedBooking)'>
+                            <span class="material-symbols-outlined text-sm">forum</span>
+                            <span>Open Trip Chat</span>
+                        </button>
+                        <button type="button" 
+                                class="py-2.5 px-4 bg-surface-container text-on-surface-variant hover:text-rose-700 rounded-xl font-medium border border-outline-variant/30 active:scale-95 transition-all"
+                                @onclick='() => RequestCancelBooking(_selectedBooking)'>
+                            Cancel
+                        </button>
+                    }
+                    else
+                    {
+                        <button type="button" 
+                                class="flex-1 py-2.5 bg-primary text-white rounded-xl font-bold active:scale-95 transition-all flex items-center justify-center gap-1.5"
+                                @onclick='() => UpdateStatusAsync(_selectedBooking, "Confirmed")'>
+                            <span class="material-symbols-outlined text-sm">check_circle</span>
+                            <span>Re-Confirm Booking</span>
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Cancel Booking Confirmation Modal -->
+@if (_bookingToCancel != null)
+{
+    <div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in" @onclick="() => _bookingToCancel = null">
+        <div class="bg-surface-container rounded-2xl p-6 max-w-sm w-full border border-surface-variant shadow-xl" @onclick:stopPropagation="true">
+            <div class="w-12 h-12 rounded-full bg-rose-500/15 text-rose-700 flex items-center justify-center mx-auto mb-4">
+                <span class="material-symbols-outlined text-2xl">cancel</span>
+            </div>
+            <h3 class="text-title-medium font-bold text-on-surface text-center mb-2">Cancel Booking?</h3>
+            <p class="text-body-sm text-on-surface-variant text-center mb-6">
+                Are you sure you want to cancel the booking for <strong class="text-on-surface">@(_bookingToCancel.FullName ?? "this traveler")</strong> (#@_bookingToCancel.BookingId)? This will revoke group chat access and mark the reservation as cancelled.
+            </p>
+            <div class="flex gap-3">
+                <button type="button" @onclick="() => _bookingToCancel = null" class="flex-1 py-2.5 rounded-full border border-outline-variant text-on-surface font-semibold hover:bg-surface-container-high transition-colors">
+                    Keep
+                </button>
+                <button type="button" @onclick="ConfirmCancelBookingAsync" disabled="@(_updatingBookingId == _bookingToCancel.BookingId)" class="flex-1 py-2.5 rounded-full bg-error text-white font-semibold hover:bg-error/90 active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-1.5">
+                    @if (_updatingBookingId == _bookingToCancel.BookingId)
+                    {
+                        <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+                    }
+                    <span>Yes, Cancel</span>
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private BookingResponseModel? _bookingToCancel;
+
+    private void RequestCancelBooking(BookingResponseModel booking)
+    {
+        _bookingToCancel = booking;
+    }
+
+    private async Task ConfirmCancelBookingAsync()
+    {
+        if (_bookingToCancel == null) return;
+        var b = _bookingToCancel;
+        _bookingToCancel = null;
+        await UpdateStatusAsync(b, "Cancelled");
+    }
+    private bool _isLoading = true;
+    private string _activeTab = "Upcoming";
+    private string _statusFilter = "Pending";
+    private string _searchKeyword = string.Empty;
+    private List<BookingResponseModel> _allBookings = new();
+
+    private long? _updatingBookingId;
+    private string? _statusMessage;
+    private bool _isSuccessMessage;
+    private BookingResponseModel? _selectedBooking;
+
+    private int PendingCount => _allBookings.Count(b => IsStatusPending(b.Status));
+    private int ConfirmedCount => _allBookings.Count(b => IsStatusConfirmed(b.Status));
+    private int CancelledCount => _allBookings.Count(b => IsStatusCancelled(b.Status));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AppState.CanSwitchToAgency)
+        {
+            Navigation.NavigateTo("/home");
+            return;
+        }
+
+        var agencyId = AuthService.CurrentUser?.AgencyId;
+        var googleUserId = AuthService.CurrentUser?.GoogleUserId;
+        if (string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
+        {
+            var agency = await AgencyService.GetAgencyProfileAsync(googleUserId);
+            agencyId = agency?.AgencyId;
+        }
+
+        if (!string.IsNullOrEmpty(agencyId))
+        {
+            await LoadBookingsAsync(agencyId);
+        }
+        
+        _isLoading = false;
+    }
+
+    private async Task LoadBookingsAsync(string agencyId)
+    {
+        try
+        {
+            var schedules = await ScheduleService.GetAgencySchedulesAsync(agencyId);
+            var bookingTasks = schedules.Select(s => BookingService.GetAgencyScheduleBookingsAsync(agencyId, s.ScheduleId));
+            
+            var bookingsArrays = await Task.WhenAll(bookingTasks);
+            
+            _allBookings = bookingsArrays
+                .SelectMany(b => b)
+                .OrderByDescending(b => b.CreatedAt)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading agency bookings: {ex.Message}");
+        }
+    }
+
+    private async Task UpdateStatusAsync(BookingResponseModel booking, string newStatus)
+    {
+        var agencyId = AuthService.CurrentUser?.AgencyId;
+        if (string.IsNullOrEmpty(agencyId)) return;
+
+        _updatingBookingId = booking.BookingId;
+        _statusMessage = null;
+
+        try
+        {
+            var paymentStatus = newStatus == "Confirmed" ? "Paid" : (newStatus == "Cancelled" ? "Cancelled" : "Pending");
+            var success = await BookingService.UpdateBookingStatusAsync(agencyId, booking.BookingId, newStatus, paymentStatus);
+
+            if (success)
+            {
+                booking.Status = newStatus;
+                booking.PaymentStatus = paymentStatus;
+
+                if (newStatus == "Confirmed")
+                {
+                    _isSuccessMessage = true;
+                    _statusMessage = $"Booking #{booking.BookingId} confirmed! Traveler added to expedition group chat.";
+                }
+                else if (newStatus == "Cancelled")
+                {
+                    _isSuccessMessage = true;
+                    _statusMessage = $"Booking #{booking.BookingId} has been cancelled.";
+                }
+
+                if (_selectedBooking?.BookingId == booking.BookingId)
+                {
+                    _selectedBooking.Status = newStatus;
+                    _selectedBooking.PaymentStatus = paymentStatus;
+                }
+            }
+            else
+            {
+                _isSuccessMessage = false;
+                _statusMessage = $"Failed to update booking status. Please try again.";
+            }
+        }
+        catch (Exception ex)
+        {
+            _isSuccessMessage = false;
+            _statusMessage = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            _updatingBookingId = null;
+        }
+    }
+
+    private async Task OpenTripChatAsync(BookingResponseModel booking)
+    {
+        var agencyUserId = AuthService.CurrentUser?.GoogleUserId;
+        if (booking.ScheduleId.HasValue && !string.IsNullOrEmpty(agencyUserId))
+        {
+            var tripGroup = await ChatService.GetOrCreateTripGroupAsync(booking.ScheduleId.Value, agencyUserId);
+            if (tripGroup != null && tripGroup.ConversationId > 0)
+            {
+                Navigation.NavigateTo($"/chat/{tripGroup.ConversationId}");
+                return;
+            }
+        }
+        Navigation.NavigateTo("/messages");
+    }
+
+    private void OpenDetailsModal(BookingResponseModel booking)
+    {
+        _selectedBooking = booking;
+    }
+
+    private void CloseDetailsModal()
+    {
+        _selectedBooking = null;
+    }
+
+    private IEnumerable<BookingResponseModel> GetFilteredBookings()
+    {
+        var now = DateTime.Now;
+        var list = _allBookings.AsEnumerable();
+
+        // 1. Time tab filter
+        if (_activeTab == "Upcoming")
+        {
+            list = list.Where(b => b.StartDate == null || b.StartDate >= now.Date);
+        }
+        else
+        {
+            list = list.Where(b => b.StartDate != null && b.StartDate < now.Date);
+        }
+
+        // 2. Status filter
+        if (_statusFilter == "Pending")
+        {
+            list = list.Where(b => IsStatusPending(b.Status));
+        }
+        else if (_statusFilter == "Confirmed")
+        {
+            list = list.Where(b => IsStatusConfirmed(b.Status));
+        }
+        else if (_statusFilter == "Cancelled")
+        {
+            list = list.Where(b => IsStatusCancelled(b.Status));
+        }
+
+        // 3. Search keyword
+        if (!string.IsNullOrWhiteSpace(_searchKeyword))
+        {
+            var kw = _searchKeyword.Trim();
+            list = list.Where(b => 
+                (!string.IsNullOrEmpty(b.FullName) && b.FullName.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(b.EmailAddress) && b.EmailAddress.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(b.Title) && b.Title.Contains(kw, StringComparison.OrdinalIgnoreCase))
+            );
+        }
+
+        return list;
+    }
+
+    private bool IsStatusConfirmed(string? status) =>
+        string.Equals(status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsStatusCancelled(string? status) =>
+        string.Equals(status, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "Rejected", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsStatusPending(string? status) =>
+        !IsStatusConfirmed(status) && !IsStatusCancelled(status);
+
+    private string GetAvatarUrl(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) name = "User";
+        return $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(name)}&background=ccebc7&color=07251a";
+    }
+
+    private string GetStatusBadgeClass(string? status)
+    {
+        if (IsStatusConfirmed(status)) return "bg-emerald-500/15 text-emerald-700";
+        if (IsStatusCancelled(status)) return "bg-rose-500/15 text-rose-700";
+        return "bg-amber-500/15 text-amber-700";
+    }
+}

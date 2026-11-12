@@ -1,0 +1,148 @@
+@page "/onboarding/step3"
+@layout LoginLayout
+@using Models
+@using IServices
+@inject IAuthService AuthService
+@inject ITouristService TouristService
+@inject NavigationManager Navigation
+
+<PageTitle>EcoConnect - Cover Photo</PageTitle>
+
+<div class="min-h-screen bg-surface flex flex-col pt-14 pb-10 px-screen-edge-mobile custom-scrollbar overflow-y-auto">
+    <!-- Header -->
+    <div class="mb-8 text-center">
+        <p class="text-body-sm text-on-surface-variant mb-2">Step 3 of 3</p>
+        <h1 class="text-headline-sm font-headline-sm font-bold text-primary mb-2">Add a Cover Photo</h1>
+        <p class="text-body-md text-on-surface-variant">Personalize your profile backdrop.</p>
+        
+        <!-- Progress Bar -->
+        <div class="w-full bg-surface-container h-1.5 rounded-full mt-6 overflow-hidden">
+            <div class="bg-primary h-full w-full rounded-full"></div>
+        </div>
+    </div>
+
+    <!-- Image Selection Area -->
+    <div class="flex-1 flex flex-col items-center justify-center py-8">
+        <div class="relative w-full h-48 rounded-2xl bg-surface-container-high border-4 border-surface shadow-lg flex items-center justify-center mb-6 overflow-hidden group">
+            @if (!string.IsNullOrEmpty(_selectedImageUrl))
+            {
+                <img src="@_selectedImageUrl" class="w-full h-full object-cover" />
+            }
+            else
+            {
+                <div class="flex flex-col items-center text-on-surface-variant/50">
+                    <span class="material-symbols-outlined text-5xl mb-2">landscape</span>
+                    <span class="text-label-md font-label-md">No cover selected</span>
+                </div>
+            }
+            
+            <InputFile id="coverImageInput" OnChange="HandleFileSelected" accept="image/*" class="hidden" />
+            <label for="coverImageInput" class="absolute inset-0 bg-black/40 flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-white cursor-pointer">
+                <span class="material-symbols-outlined text-3xl mb-1">add_photo_alternate</span>
+                <span class="text-label-sm font-label-sm">Choose Cover</span>
+            </label>
+        </div>
+        
+        <label for="coverImageInput" class="px-6 py-2.5 rounded-full bg-surface-variant text-on-surface-variant text-label-md font-label-md font-medium hover:bg-surface-container-high transition-colors cursor-pointer inline-block text-center">
+            Select Cover Photo
+        </label>
+        
+        @if (!string.IsNullOrEmpty(_errorMessage))
+        {
+            <div class="mt-4 p-3 bg-error/10 text-error rounded-lg text-body-sm flex items-center gap-2">
+                <span class="material-symbols-outlined text-[18px]">error</span>
+                <span>@_errorMessage</span>
+            </div>
+        }
+    </div>
+
+    <!-- Bottom Actions -->
+    <div class="mt-auto pt-4 flex flex-col gap-3">
+        <button @onclick="HandleContinue" disabled="@_isLoading" class="w-full h-14 rounded-full bg-primary text-on-primary font-label-lg shadow-md active:scale-[0.98] transition-transform flex items-center justify-center disabled:opacity-70">
+            @if (_isLoading)
+            {
+                <span class="material-symbols-outlined animate-spin mr-2">refresh</span>
+                <span>Saving...</span>
+            }
+            else
+            {
+                <span>Finish</span>
+                <span class="material-symbols-outlined ml-2">done</span>
+            }
+        </button>
+        
+        <button @onclick="Skip" disabled="@_isLoading" class="w-full h-12 rounded-full bg-transparent text-primary font-label-lg active:scale-[0.98] transition-transform flex items-center justify-center">
+            Skip for now
+        </button>
+    </div>
+</div>
+
+@code {
+    private string? _selectedImageUrl;
+    private bool _isLoading;
+    private string? _errorMessage;
+
+    protected override void OnInitialized()
+    {
+        if (!AuthService.IsLoggedIn)
+        {
+            Navigation.NavigateTo("/");
+        }
+    }
+
+    private IBrowserFile? _selectedFile;
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        _selectedFile = e.File;
+        var resizedImage = await _selectedFile.RequestImageFileAsync("image/jpeg", 1200, 800);
+        var buffer = new byte[resizedImage.Size];
+        await resizedImage.OpenReadStream().ReadAsync(buffer);
+        _selectedImageUrl = $"data:image/jpeg;base64,{Convert.ToBase64String(buffer)}";
+    }
+
+    private async Task HandleContinue()
+    {
+        if (_selectedFile == null)
+        {
+            _errorMessage = "Please select an image or click Skip.";
+            return;
+        }
+
+        await SaveAndContinue(_selectedFile);
+    }
+
+    private async Task Skip()
+    {
+        await SaveAndContinue(null);
+    }
+
+    private async Task SaveAndContinue(IBrowserFile? file)
+    {
+        try
+        {
+            _isLoading = true;
+            _errorMessage = null;
+
+            if (file != null)
+            {
+                var user = AuthService.CurrentUser;
+                if (user != null)
+                {
+                    await using var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
+                    await TouristService.UploadCoverImageAsync(user.GoogleUserId, stream, file.Name, file.ContentType);
+                }
+            }
+            
+            Navigation.NavigateTo("/home");
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+}

@@ -1,0 +1,156 @@
+@page "/market"
+@using Models
+@using IServices
+@inject ITourService TourService
+
+<PageTitle>EcoConnect - Explore</PageTitle>
+
+<!-- Main Content Container -->
+<div class="py-4 pb-6 flex flex-col gap-space-md">
+    <!-- Search Bar -->
+    <section class="mt-space-sm shrink-0 px-screen-edge-mobile">
+        <div class="relative flex items-center w-full">
+            <div class="absolute left-4 flex items-center pointer-events-none text-secondary">
+                <span class="material-symbols-outlined text-[20px]">search</span>
+            </div>
+            <input class="w-full h-[52px] pl-11 pr-4 bg-surface-container-lowest text-on-surface placeholder:text-outline border-[1.5px] border-primary/15 rounded-[14px] text-body-sm font-body-sm focus:outline-none focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 transition-all shadow-sm" 
+                   placeholder="Search mountain treks, lakes, certified eco-guides..." 
+                   type="search"
+                   @bind="SearchQuery"
+                   @bind:event="oninput">
+        </div>
+    </section>
+
+    <div class="px-screen-edge-mobile">
+        <!-- Header & Active Counters -->
+        <div class="shrink-0 flex items-center justify-between pt-space-xs pb-4">
+            <div>
+                <span class="text-label-sm font-label-sm text-secondary uppercase tracking-wider">Certified Experiences</span>
+                <h3 class="text-headline-md font-headline-md text-primary font-bold">Featured Expeditions</h3>
+            </div>
+            <span class="text-label-md font-label-md text-on-surface-variant bg-surface-container px-space-xs py-1 rounded-full border border-primary/10">@FilteredPackages.Count Available</span>
+        </div>
+
+        @if (!string.IsNullOrEmpty(TourErrorMessage))
+        {
+            <div class="mb-4 p-3 rounded-2xl bg-error/10 border border-error/20 text-error text-xs font-semibold flex items-center justify-between animate-fade-in shadow-xs">
+                <div class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-[18px]">error</span>
+                    <span>@TourErrorMessage</span>
+                </div>
+                <button type="button" @onclick="() => TourErrorMessage = null" class="text-error/70 hover:text-error">
+                    <span class="material-symbols-outlined text-[16px]">close</span>
+                </button>
+            </div>
+        }
+
+        @if (IsLoading)
+        {
+            <div class="flex flex-col items-center justify-center p-12 gap-3">
+                <span class="material-symbols-outlined animate-spin text-primary text-3xl">refresh</span>
+                <span class="text-xs text-on-surface-variant">Finding expeditions...</span>
+            </div>
+        }
+        else if (LoadErrorMessage != null)
+        {
+            <div class="bg-surface-container-lowest rounded-2xl p-8 border border-error/20 text-center shadow-xs my-4 flex flex-col items-center gap-3">
+                <span class="material-symbols-outlined text-error text-4xl">cloud_off</span>
+                <p class="text-error font-medium text-sm">@LoadErrorMessage</p>
+                <button @onclick="LoadToursAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+                    Retry
+                </button>
+            </div>
+        }
+        else if (FilteredPackages.Count == 0)
+        {
+            <div class="bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/30 text-center shadow-xs my-4">
+                <span class="material-symbols-outlined text-outline text-4xl mb-2">travel_explore</span>
+                <p class="text-on-surface-variant text-sm font-medium">No tour packages match your search query.</p>
+            </div>
+        }
+        else
+        {
+            <!-- Tour Package Cards Feed -->
+            <section class="flex flex-col gap-space-lg shrink-0">
+                @foreach (var package in FilteredPackages)
+                {
+                    <MobileApp.Components.Shared.TourCard Package="package" OnClick="HandleTourClick" />
+                }
+            </section>
+        }
+    </div>
+</div>
+
+<MobileApp.Components.Shared.TourDetailsModal @bind-IsVisible="IsModalVisible" Details="SelectedTourDetails" />
+
+@code {
+    private List<TourPackageModel> Packages = new();
+    private string SearchQuery = string.Empty;
+    private bool IsLoading = true;
+    private bool IsModalVisible = false;
+    private TourDetailsModel? SelectedTourDetails;
+    private string? LoadErrorMessage = null;
+    private string? TourErrorMessage = null;
+
+    private List<TourPackageModel> FilteredPackages
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(SearchQuery))
+                return Packages;
+
+            var q = SearchQuery.Trim();
+            return Packages.Where(p => 
+                p.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                p.AgencyName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                p.Difficulty.Contains(q, StringComparison.OrdinalIgnoreCase)
+            ).ToList();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadToursAsync();
+    }
+
+    private async Task LoadToursAsync()
+    {
+        IsLoading = true;
+        LoadErrorMessage = null;
+        try
+        {
+            Packages = await TourService.GetFeaturedToursAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading tours: {ex.Message}");
+            LoadErrorMessage = "Unable to load tour packages. Please check your internet connection.";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task HandleTourClick(TourPackageModel tour)
+    {
+        TourErrorMessage = null;
+        try
+        {
+            SelectedTourDetails = await TourService.GetTourDetailsAsync(tour.ScheduleId);
+            if (SelectedTourDetails != null)
+            {
+                IsModalVisible = true;
+            }
+            else
+            {
+                TourErrorMessage = "Tour details could not be loaded. Please try again.";
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading tour details: {ex.Message}");
+            TourErrorMessage = "Failed to load tour details. Please check your network connection.";
+        }
+    }
+}

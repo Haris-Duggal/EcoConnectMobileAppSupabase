@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>ECO Connect</title>
+    <base href="/" />
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+
+    <!-- Tailwind CSS (Development only, ideally we'd use a bundler) -->
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                "secondary": "#4a6549",
+                "on-tertiary-fixed-variant": "#5c4221",
+                "outline": "#727974",
+                "surface-container-high": "#ebe8e0",
+                "inverse-primary": "#adcebd",
+                "tertiary-container": "#483112",
+                "on-primary-fixed": "#022016",
+                "primary-container": "#1e3b2f",
+                "primary": "#07251a",
+                "secondary-fixed": "#ccebc7",
+                "primary-fixed": "#c9ead9",
+                "on-secondary": "#ffffff",
+                "surface-container": "#f1eee6",
+                "error": "#ba1a1a",
+                "surface-container-low": "#f6f3eb",
+                "on-error": "#ffffff",
+                "surface-container-lowest": "#ffffff",
+                "outline-variant": "#c1c8c3",
+                "on-primary": "#ffffff",
+                "on-surface-variant": "#424844",
+                "surface": "#fcf9f1",
+                "on-secondary-container": "#506b4f",
+                "secondary-container": "#ccebc7",
+                "tertiary": "#301c01",
+                "surface-variant": "#e5e2da",
+                "on-surface": "#1c1c17",
+                "on-tertiary": "#ffffff",
+                "background": "#fcf9f1",
+                "on-background": "#1c1c17"
+              },
+              "spacing": {
+                "space-2xl": "2.5rem",
+                "space-sm": "0.75rem",
+                "space-2xs": "0.25rem",
+                "card-gutter": "1rem",
+                "space-xl": "2rem",
+                "screen-edge-mobile": "1.25rem",
+                "space-md": "1rem",
+                "space-xs": "0.5rem",
+                "space-3xl": "3rem",
+                "space-lg": "1.5rem"
+              },
+              "fontFamily": {
+                "label-lg": ["Plus Jakarta Sans"],
+                "body-lg": ["Plus Jakarta Sans"],
+                "label-sm": ["Plus Jakarta Sans"],
+                "headline-md": ["Outfit"],
+                "headline-sm": ["Outfit"],
+                "body-md": ["Plus Jakarta Sans"],
+                "body-sm": ["Plus Jakarta Sans"],
+                "label-md": ["Plus Jakarta Sans"],
+                "display-lg": ["Outfit"]
+              },
+              "fontSize": {
+                "label-lg": ["14px", { "lineHeight": "20px", "letterSpacing": "0.02em", "fontWeight": "600" }],
+                "body-lg": ["17px", { "lineHeight": "26px", "letterSpacing": "-0.005em", "fontWeight": "400" }],
+                "label-sm": ["11px", { "lineHeight": "14px", "letterSpacing": "0.05em", "fontWeight": "700" }],
+                "headline-md": ["22px", { "lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+                "headline-sm": ["18px", { "lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600" }],
+                "body-md": ["15px", { "lineHeight": "22px", "letterSpacing": "0em", "fontWeight": "400" }],
+                "body-sm": ["13px", { "lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "400" }],
+                "label-md": ["12px", { "lineHeight": "16px", "letterSpacing": "0.03em", "fontWeight": "600" }],
+                "display-lg": ["40px", { "lineHeight": "48px", "letterSpacing": "-0.02em", "fontWeight": "700" }]
+              }
+            },
+          },
+        }
+    </script>
+
+    <!-- App Styles -->
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="MobileApp.styles.css" />
+    <link rel="icon" href="data:," />
+</head>
+
+<body>
+
+    <div class="status-bar-safe-area"></div>
+
+    <div id="app">Loading...</div>
+
+    <div id="blazor-error-ui" data-nosnippet>
+        An unhandled error has occurred.
+        <a href="." class="reload">Reload</a>
+        <span class="dismiss">🗙</span>
+    </div>
+
+    <script src="js/imageCropper.js"></script>
+    <script src="_framework/blazor.webview.js" autostart="false"></script>
+</body>
+
+</html>
