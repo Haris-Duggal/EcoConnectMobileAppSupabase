@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace Services
@@ -14,6 +15,11 @@ namespace Services
         private readonly HttpClient _http;
         private readonly LocalChatDbService _localDb;
 
+        private static readonly JsonSerializerOptions _jsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
         public ChatService(HttpClient http, LocalChatDbService localDb)
         {
             _http = http;
@@ -22,35 +28,100 @@ namespace Services
 
         public async Task<List<TripConversationModel>> GetMyTripConversationsAsync(string googleUserId)
         {
+            if (string.IsNullOrWhiteSpace(googleUserId))
+                return new List<TripConversationModel>();
+
             try
             {
-                var response = await _http.GetAsync($"api/Chat/my-trips/{googleUserId}");
-                if (response.IsSuccessStatusCode)
-                {
-                    return await response.Content.ReadFromJsonAsync<List<TripConversationModel>>() 
-                           ?? new List<TripConversationModel>();
-                }
+                var url = "conversations?select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)&order=createdat.desc";
+                var rows = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions) ?? new List<ConversationJoinedRow>();
+
+                return rows
+                    .Where(r =>
+                        (r.ConversationMembers != null && r.ConversationMembers.Any(m => string.Equals(m.GoogleUserId, googleUserId, StringComparison.OrdinalIgnoreCase))) ||
+                        string.Equals(r.PackageSchedules?.Agencies?.GoogleUserId, googleUserId, StringComparison.OrdinalIgnoreCase))
+                    .Select(r => MapConversationRow(r, googleUserId))
+                    .ToList();
             }
-            catch
+            catch (Exception ex)
             {
-                // Return empty list on network or parse failure
+                Console.WriteLine($"Error fetching trip conversations: {ex.Message}");
+                return new List<TripConversationModel>();
             }
-            return new List<TripConversationModel>();
         }
 
         public async Task<TripConversationModel?> GetOrCreateTripGroupAsync(int scheduleId, string googleUserId)
         {
             try
             {
-                var response = await _http.GetAsync($"api/Chat/trip/{scheduleId}/user/{googleUserId}");
-                if (response.IsSuccessStatusCode)
+                // 1. Try existing RPC first
+                var rpcRes = await _http.PostAsJsonAsync(
+                    "rpc/sp_api_chat_getorcreatetripgroup",
+                    new { p_schedule_id = scheduleId, p_google_user_id = googleUserId });
+
+                if (rpcRes.IsSuccessStatusCode)
                 {
-                    return await response.Content.ReadFromJsonAsync<TripConversationModel>();
+                    var list = await rpcRes.Content.ReadFromJsonAsync<List<TripConversationModel>>(_jsonOptions);
+                    if (list != null && list.Count > 0)
+                        return list[0];
                 }
             }
-            catch
+            catch { }
+
+            try
             {
-                // Network failure
+                // 2. Fallback to querying or creating via PostgREST
+                var url = $"conversations?scheduleid=eq.{scheduleId}&select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)";
+                var existing = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions);
+                if (existing != null && existing.Count > 0)
+                {
+                    return MapConversationRow(existing[0], googleUserId);
+                }
+
+                // Fetch schedule details to create conversation
+                var schedRows = await _http.GetFromJsonAsync<List<ConversationScheduleDto>>(
+                    $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,packageid,agencyid,startdate,starttime,packages(title,days)",
+                    _jsonOptions);
+                var sched = schedRows?.FirstOrDefault();
+                if (sched == null)
+                    return null;
+
+                var insertReq = new HttpRequestMessage(HttpMethod.Post, "conversations")
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        scheduleid = scheduleId,
+                        agencyid = sched.AgencyId,
+                        groupname = $"{sched.Packages?.Title ?? "Expedition"} ({sched.StartDate:MMM dd})",
+                        status = "Active"
+                    })
+                };
+                insertReq.Headers.Add("Prefer", "return=representation");
+
+                var insertRes = await _http.SendAsync(insertReq);
+                if (insertRes.IsSuccessStatusCode)
+                {
+                    var created = await insertRes.Content.ReadFromJsonAsync<List<ConversationJoinedRow>>(_jsonOptions);
+                    var conv = created?.FirstOrDefault();
+                    if (conv != null)
+                    {
+                        // Add admin to conversationmembers
+                        await _http.PostAsJsonAsync("conversationmembers", new
+                        {
+                            conversationid = conv.ConversationId,
+                            googleuserid = googleUserId,
+                            role = "Admin"
+                        });
+
+                        var refreshed = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions);
+                        if (refreshed != null && refreshed.Count > 0)
+                            return MapConversationRow(refreshed[0], googleUserId);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error getting or creating trip group: {ex.Message}");
             }
             return null;
         }
@@ -59,18 +130,48 @@ namespace Services
         {
             try
             {
-                var response = await _http.GetAsync($"api/Chat/conversation/{conversationId}/members");
-                if (response.IsSuccessStatusCode)
+                var members = await _http.GetFromJsonAsync<List<ConversationMemberRow>>(
+                    $"conversationmembers?conversationid=eq.{conversationId}&order=joinedat.asc",
+                    _jsonOptions) ?? new List<ConversationMemberRow>();
+
+                if (members.Count == 0)
+                    return new List<TripMemberModel>();
+
+                var userIdsCsv = string.Join(",", members.Select(m => m.GoogleUserId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct());
+                var users = await _http.GetFromJsonAsync<List<MemberUserDto>>(
+                    $"googleusers?googleuserid=in.({userIdsCsv})&select=googleuserid,fullname,emailaddress,tourists(profileimageurl),agencies(agencyname,logourl)",
+                    _jsonOptions) ?? new List<MemberUserDto>();
+
+                var userLookup = users.ToDictionary(u => u.GoogleUserId ?? string.Empty, u => u, StringComparer.OrdinalIgnoreCase);
+
+                return members.Select(m =>
                 {
-                    return await response.Content.ReadFromJsonAsync<List<TripMemberModel>>() 
-                           ?? new List<TripMemberModel>();
-                }
+                    userLookup.TryGetValue(m.GoogleUserId ?? string.Empty, out var u);
+                    var isAdmin = string.Equals(m.Role, "Admin", StringComparison.OrdinalIgnoreCase);
+                    var avatar = isAdmin
+                        ? (u?.Agencies?.FirstOrDefault()?.LogoUrl ?? u?.Tourists?.FirstOrDefault()?.ProfileImageUrl)
+                        : (u?.Tourists?.FirstOrDefault()?.ProfileImageUrl ?? u?.Agencies?.FirstOrDefault()?.LogoUrl);
+
+                    var displayName = isAdmin && !string.IsNullOrWhiteSpace(u?.Agencies?.FirstOrDefault()?.AgencyName)
+                        ? u!.Agencies!.First().AgencyName!
+                        : (u?.FullName ?? "Trekker");
+
+                    return new TripMemberModel
+                    {
+                        GoogleUserId = m.GoogleUserId ?? string.Empty,
+                        FullName = displayName,
+                        EmailAddress = u?.EmailAddress,
+                        ProfileImageUrl = avatar,
+                        Role = m.Role ?? "Member",
+                        JoinedAt = m.JoinedAt
+                    };
+                }).ToList();
             }
-            catch
+            catch (Exception ex)
             {
-                // Network failure
+                Console.WriteLine($"Error fetching trip members: {ex.Message}");
+                return new List<TripMemberModel>();
             }
-            return new List<TripMemberModel>();
         }
 
         public async Task<List<ChatMessageModel>> GetLocalMessagesAsync(long conversationId, string currentUserId)
@@ -103,17 +204,44 @@ namespace Services
                     SentAt = m.SentAt
                 }).ToList();
 
-                var request = new ArchiveChatRequest
+                // Try RPC first
+                var rpcRes = await _http.PostAsJsonAsync("rpc/sp_api_chat_archivetripchat", new
                 {
-                    AdminUserId = adminUserId,
-                    Messages = uploadDtos
-                };
+                    p_conversation_id = conversationId,
+                    p_admin_user_id = adminUserId,
+                    p_messages_json = JsonSerializer.Serialize(uploadDtos)
+                });
 
-                var response = await _http.PostAsJsonAsync($"api/Chat/conversation/{conversationId}/archive", request);
-                return response.IsSuccessStatusCode;
+                if (rpcRes.IsSuccessStatusCode)
+                    return true;
+
+                // Fallback: insert messages and update conversation status directly
+                if (uploadDtos.Count > 0)
+                {
+                    var rows = uploadDtos.Select(m => new
+                    {
+                        conversationid = conversationId,
+                        senderuserid = m.SenderUserId,
+                        sendername = m.SenderName,
+                        senderavatar = m.SenderAvatar,
+                        content = m.Content,
+                        replytoid = m.ReplyToId,
+                        sentat = m.SentAt
+                    }).ToList();
+
+                    await _http.PostAsJsonAsync("messages", rows);
+                }
+
+                var req = new HttpRequestMessage(HttpMethod.Patch, $"conversations?conversationid=eq.{conversationId}")
+                {
+                    Content = JsonContent.Create(new { status = "Archived", archivedat = DateTime.UtcNow })
+                };
+                var patchRes = await _http.SendAsync(req);
+                return patchRes.IsSuccessStatusCode;
             }
-            catch
+            catch (Exception ex)
             {
+                Console.WriteLine($"Error archiving trip chat: {ex.Message}");
                 return false;
             }
         }
@@ -122,21 +250,20 @@ namespace Services
         {
             try
             {
-                var request = new DiscardChatRequest
+                var req = new HttpRequestMessage(HttpMethod.Patch, $"conversations?conversationid=eq.{conversationId}")
                 {
-                    AdminUserId = adminUserId
+                    Content = JsonContent.Create(new { status = "Discarded" })
                 };
-
-                var response = await _http.PostAsJsonAsync($"api/Chat/conversation/{conversationId}/discard", request);
+                var response = await _http.SendAsync(req);
                 if (response.IsSuccessStatusCode)
                 {
                     await _localDb.ClearMessagesAsync(conversationId);
                     return true;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Network failure
+                Console.WriteLine($"Error discarding trip chat: {ex.Message}");
             }
             return false;
         }
@@ -145,46 +272,150 @@ namespace Services
         {
             try
             {
-                var response = await _http.GetAsync($"api/Chat/conversation/{conversationId}/archived-messages/{googleUserId}");
-                if (response.IsSuccessStatusCode)
+                var rows = await _http.GetFromJsonAsync<List<ArchivedServerMessageDto>>(
+                    $"messages?conversationid=eq.{conversationId}&order=sentat.asc",
+                    _jsonOptions);
+
+                if (rows != null)
                 {
-                    var serverList = await response.Content.ReadFromJsonAsync<List<ArchivedServerMessageDto>>();
-                    if (serverList != null)
+                    return rows.Select(s => new ChatMessageModel
                     {
-                        return serverList.Select(s => new ChatMessageModel
-                        {
-                            LocalId = s.MessageId,
-                            ConversationId = s.ConversationId,
-                            SenderUserId = s.SenderUserId,
-                            SenderName = s.SenderName,
-                            SenderAvatar = s.SenderAvatar,
-                            Content = s.Content,
-                            ReplyToId = s.ReplyToId,
-                            SentAt = s.SentAt,
-                            IsMe = s.IsMe
-                        }).ToList();
-                    }
+                        LocalId = s.MessageId,
+                        ConversationId = s.ConversationId,
+                        SenderUserId = s.SenderUserId ?? string.Empty,
+                        SenderName = s.SenderName ?? "Trekker",
+                        SenderAvatar = s.SenderAvatar,
+                        Content = s.Content ?? string.Empty,
+                        ReplyToId = s.ReplyToId,
+                        SentAt = s.SentAt,
+                        IsMe = string.Equals(s.SenderUserId, googleUserId, StringComparison.OrdinalIgnoreCase)
+                    }).ToList();
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Network failure
+                Console.WriteLine($"Error fetching archived messages: {ex.Message}");
             }
             return new List<ChatMessageModel>();
+        }
+
+        private static TripConversationModel MapConversationRow(ConversationJoinedRow r, string viewerUserId)
+        {
+            var sched = r.PackageSchedules;
+            var pkg = sched?.Packages;
+            var coverImg = pkg?.PackageImages?.FirstOrDefault(i => i.IsThumbnail)?.ImageUrl
+                        ?? pkg?.PackageImages?.FirstOrDefault()?.ImageUrl;
+            var agencyUserId = sched?.Agencies?.GoogleUserId ?? string.Empty;
+            var days = pkg?.Days ?? 1;
+            var startDate = sched?.StartDate ?? r.CreatedAt;
+            var endDateTime = startDate.Date.Add(sched?.StartTime ?? TimeSpan.Zero).AddDays(days);
+            var hasEnded = (sched?.CompletedAt.HasValue == true) || DateTime.UtcNow > endDateTime;
+
+            var isAdmin = string.Equals(agencyUserId, viewerUserId, StringComparison.OrdinalIgnoreCase) ||
+                          (r.ConversationMembers?.Any(m => string.Equals(m.GoogleUserId, viewerUserId, StringComparison.OrdinalIgnoreCase) && string.Equals(m.Role, "Admin", StringComparison.OrdinalIgnoreCase)) ?? false);
+
+            return new TripConversationModel
+            {
+                ConversationId = r.ConversationId,
+                ScheduleId = r.ScheduleId,
+                GroupName = !string.IsNullOrWhiteSpace(r.GroupName) ? r.GroupName : (pkg?.Title ?? "Expedition Group"),
+                GroupImageUrl = coverImg,
+                AgencyId = r.AgencyId ?? sched?.AgencyId ?? string.Empty,
+                AgencyUserId = agencyUserId,
+                Status = r.Status ?? "Active",
+                CreatedAt = r.CreatedAt,
+                ArchivedAt = r.ArchivedAt,
+                StartDate = startDate,
+                Days = days,
+                PackageId = sched?.PackageId ?? string.Empty,
+                MemberCount = r.ConversationMembers?.Count ?? 0,
+                IsAdmin = isAdmin,
+                HasEnded = hasEnded
+            };
+        }
+
+        private class ConversationJoinedRow
+        {
+            public long ConversationId { get; set; }
+            public int ScheduleId { get; set; }
+            public string? AgencyId { get; set; }
+            public string? GroupName { get; set; }
+            public string? Status { get; set; }
+            public DateTime CreatedAt { get; set; }
+            public DateTime? ArchivedAt { get; set; }
+            public ConversationScheduleDto? PackageSchedules { get; set; }
+            public List<ConversationMemberRow>? ConversationMembers { get; set; }
+        }
+
+        private class ConversationScheduleDto
+        {
+            public int ScheduleId { get; set; }
+            public string? PackageId { get; set; }
+            public string? AgencyId { get; set; }
+            public DateTime StartDate { get; set; }
+            public TimeSpan? StartTime { get; set; }
+            public bool IsCancelled { get; set; }
+            public DateTime? CompletedAt { get; set; }
+            public ConversationPackageDto? Packages { get; set; }
+            public ConversationAgencyDto? Agencies { get; set; }
+        }
+
+        private class ConversationPackageDto
+        {
+            public string? Title { get; set; }
+            public int Days { get; set; }
+            public List<ConversationImageDto>? PackageImages { get; set; }
+        }
+
+        private class ConversationImageDto
+        {
+            public string? ImageUrl { get; set; }
+            public bool IsThumbnail { get; set; }
+        }
+
+        private class ConversationAgencyDto
+        {
+            public string? GoogleUserId { get; set; }
+        }
+
+        private class ConversationMemberRow
+        {
+            public long ConversationId { get; set; }
+            public string? GoogleUserId { get; set; }
+            public string? Role { get; set; }
+            public DateTime JoinedAt { get; set; }
+        }
+
+        private class MemberUserDto
+        {
+            public string? GoogleUserId { get; set; }
+            public string? FullName { get; set; }
+            public string? EmailAddress { get; set; }
+            public List<MemberTouristDto>? Tourists { get; set; }
+            public List<MemberAgencyDto>? Agencies { get; set; }
+        }
+
+        private class MemberTouristDto
+        {
+            public string? ProfileImageUrl { get; set; }
+        }
+
+        private class MemberAgencyDto
+        {
+            public string? AgencyName { get; set; }
+            public string? LogoUrl { get; set; }
         }
 
         private class ArchivedServerMessageDto
         {
             public long MessageId { get; set; }
             public long ConversationId { get; set; }
-            public string SenderUserId { get; set; } = string.Empty;
-            public string SenderName { get; set; } = string.Empty;
+            public string? SenderUserId { get; set; }
+            public string? SenderName { get; set; }
             public string? SenderAvatar { get; set; }
-            public string Content { get; set; } = string.Empty;
+            public string? Content { get; set; }
             public long? ReplyToId { get; set; }
             public DateTime SentAt { get; set; }
-            public DateTime ArchivedAt { get; set; }
-            public bool IsMe { get; set; }
         }
     }
 }

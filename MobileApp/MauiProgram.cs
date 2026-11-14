@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -39,22 +40,39 @@ namespace MobileApp
             }
 #endif
 
-            // ── HttpClient for EcoConnect API ──
-            var baseUrl = builder.Configuration["ApiSettings:BaseUrl"] ?? "https://localhost:7082";
-            
+            // ── HttpClient for Supabase PostgREST & RPC ──
+            var supabaseRestUrl = builder.Configuration["Supabase:RestUrl"]
+                               ?? builder.Configuration["ApiSettings:BaseUrl"]
+                               ?? "https://ojfqbkuliudypyrqruaz.supabase.co/rest/v1/";
+            var supabaseApiKey = builder.Configuration["Supabase:ApiKey"] ?? "";
+
+            if (!supabaseRestUrl.EndsWith("/"))
+            {
+                supabaseRestUrl += "/";
+            }
+
             builder.Services.AddSingleton(sp =>
             {
                 var handler = new HttpClientHandler();
 #if DEBUG
-                // Trust the dev self-signed certificate
                 handler.ServerCertificateCustomValidationCallback = (_, _, _, _) => true;
 #endif
-                var client = new HttpClient(handler);
-                client.BaseAddress = new Uri(baseUrl);
+                var client = new HttpClient(handler)
+                {
+                    BaseAddress = new Uri(supabaseRestUrl)
+                };
+
+                if (!string.IsNullOrEmpty(supabaseApiKey))
+                {
+                    client.DefaultRequestHeaders.Add("apikey", supabaseApiKey);
+                    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", supabaseApiKey);
+                }
+
                 return client;
             });
 
             // ── Storage & Auth Services ──
+            builder.Services.AddSingleton<global::IServices.IR2StorageService, global::Services.R2StorageService>();
             builder.Services.AddSingleton<global::IServices.ISecureStorageService, MobileApp.Services.SecureStorageService>();
             builder.Services.AddSingleton<global::IServices.IAuthService, global::Services.AuthService>();
 

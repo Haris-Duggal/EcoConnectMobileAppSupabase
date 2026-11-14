@@ -1,5 +1,10 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using IServices;
 using Models;
@@ -9,73 +14,222 @@ namespace Services
     public class TouristService : ITouristService
     {
         private readonly HttpClient _httpClient;
+        private readonly IR2StorageService _r2Storage;
 
-        public TouristService(HttpClient httpClient)
+        private static readonly JsonSerializerOptions _jsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+        public TouristService(HttpClient httpClient, IR2StorageService r2Storage)
         {
             _httpClient = httpClient;
+            _r2Storage = r2Storage;
         }
 
         public async Task<TouristProfileModel?> GetProfileAsync(string googleUserId)
         {
-            var response = await _httpClient.GetAsync($"api/Tourists/user/{googleUserId}");
-            if (response.IsSuccessStatusCode)
+            if (string.IsNullOrWhiteSpace(googleUserId))
+                return null;
+
+            try
             {
-                return await response.Content.ReadFromJsonAsync<TouristProfileModel>();
+                var url = $"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select=*,googleusers(fullname,emailaddress),cities(cityname)";
+                var rows = await _httpClient.GetFromJsonAsync<List<TouristRowDto>>(url, _jsonOptions);
+                var row = rows?.FirstOrDefault();
+                if (row == null)
+                    return null;
+
+                return new TouristProfileModel
+                {
+                    TouristId = row.TouristId ?? string.Empty,
+                    GoogleUserId = row.GoogleUserId ?? googleUserId,
+                    FullName = row.GoogleUsers?.FullName ?? string.Empty,
+                    EmailAddress = row.GoogleUsers?.EmailAddress ?? string.Empty,
+                    PhoneNumber = row.PhoneNumber ?? string.Empty,
+                    CNIC = row.Cnic ?? string.Empty,
+                    CityId = row.CityId,
+                    CityName = row.Cities?.CityName ?? string.Empty,
+                    CompleteAddress = row.CompleteAddress ?? string.Empty,
+                    Bio = row.Bio,
+                    ProfileImageUrl = row.ProfileImageUrl,
+                    CoverUrl = row.CoverUrl,
+                    IsVerified = row.IsVerified,
+                    CreatedAt = row.CreatedAt
+                };
             }
-            return null;
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching tourist profile: {ex.Message}");
+                return null;
+            }
         }
 
         public async Task<TouristProfileModel?> CreateProfileAsync(string googleUserId, TouristRequestModel model)
         {
-            var response = await _httpClient.PostAsJsonAsync($"api/Tourists/user/{googleUserId}", model);
-            if (response.IsSuccessStatusCode)
+            try
             {
-                return await response.Content.ReadFromJsonAsync<TouristProfileModel>();
+                var existing = await GetProfileAsync(googleUserId);
+                if (existing != null)
+                {
+                    return await UpdateProfileAsync(googleUserId, model);
+                }
+
+                var payload = new
+                {
+                    googleuserid = googleUserId,
+                    phonenumber = model.PhoneNumber,
+                    cnic = model.CNIC,
+                    cityid = model.CityId,
+                    completeaddress = model.CompleteAddress,
+                    bio = model.Bio,
+                    profileimageurl = model.ProfileImageUrl,
+                    coverurl = model.CoverUrl
+                };
+
+                var req = new HttpRequestMessage(HttpMethod.Post, "tourists")
+                {
+                    Content = JsonContent.Create(payload)
+                };
+                req.Headers.Add("Prefer", "return=representation");
+
+                var response = await _httpClient.SendAsync(req);
+                if (response.IsSuccessStatusCode)
+                {
+                    return await GetProfileAsync(googleUserId);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error creating tourist profile: {ex.Message}");
             }
             return null;
         }
 
         public async Task<TouristProfileModel?> UpdateProfileAsync(string googleUserId, TouristRequestModel model)
         {
-            var response = await _httpClient.PutAsJsonAsync($"api/Tourists/user/{googleUserId}", model);
-            if (response.IsSuccessStatusCode)
+            try
             {
-                return await response.Content.ReadFromJsonAsync<TouristProfileModel>();
+                var payload = new
+                {
+                    phonenumber = model.PhoneNumber,
+                    cnic = model.CNIC,
+                    cityid = model.CityId,
+                    completeaddress = model.CompleteAddress,
+                    bio = model.Bio
+                };
+
+                var req = new HttpRequestMessage(HttpMethod.Patch, $"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
+                {
+                    Content = JsonContent.Create(payload)
+                };
+                req.Headers.Add("Prefer", "return=representation");
+
+                var response = await _httpClient.SendAsync(req);
+                if (response.IsSuccessStatusCode)
+                {
+                    return await GetProfileAsync(googleUserId);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error updating tourist profile: {ex.Message}");
             }
             return null;
         }
 
-        public async Task<TouristProfileModel?> UploadProfileImageAsync(string googleUserId, System.IO.Stream fileStream, string fileName, string contentType)
+        public async Task<TouristProfileModel?> UploadProfileImageAsync(string googleUserId, Stream fileStream, string fileName, string contentType)
         {
-            return await UploadImageAsync(googleUserId, fileStream, fileName, contentType, "profile-image");
+            return await UploadImageInternalAsync(googleUserId, fileStream, fileName, contentType, isProfileImage: true);
         }
 
-        public async Task<TouristProfileModel?> UploadCoverImageAsync(string googleUserId, System.IO.Stream fileStream, string fileName, string contentType)
+        public async Task<TouristProfileModel?> UploadCoverImageAsync(string googleUserId, Stream fileStream, string fileName, string contentType)
         {
-            return await UploadImageAsync(googleUserId, fileStream, fileName, contentType, "cover-image");
+            return await UploadImageInternalAsync(googleUserId, fileStream, fileName, contentType, isProfileImage: false);
         }
 
-        private async Task<TouristProfileModel?> UploadImageAsync(string googleUserId, System.IO.Stream fileStream, string fileName, string contentType, string endpoint)
+        private async Task<TouristProfileModel?> UploadImageInternalAsync(
+            string googleUserId,
+            Stream fileStream,
+            string fileName,
+            string contentType,
+            bool isProfileImage)
         {
             try
             {
-                using var content = new MultipartFormDataContent();
-                using var streamContent = new StreamContent(fileStream);
-                streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
-                content.Add(streamContent, "file", fileName);
+                var folder = isProfileImage
+                    ? $"tourists/{googleUserId}/profiles"
+                    : $"tourists/{googleUserId}/covers";
 
-                var response = await _httpClient.PostAsync($"api/Tourists/user/{googleUserId}/{endpoint}", content);
+                var existing = await GetProfileAsync(googleUserId);
+                var oldUrl = isProfileImage ? existing?.ProfileImageUrl : existing?.CoverUrl;
 
+                var imageUrl = await _r2Storage.UploadImageAsync(fileStream, fileName, contentType, folder);
+
+                if (!string.IsNullOrWhiteSpace(oldUrl))
+                {
+                    try
+                    {
+                        await _httpClient.PostAsJsonAsync("archivedmedia", new
+                        {
+                            sourcetype = isProfileImage ? "TouristProfile" : "TouristCover",
+                            referenceid = googleUserId,
+                            imageurl = oldUrl,
+                            purgeafter = DateTime.UtcNow.AddDays(30)
+                        });
+                    }
+                    catch { }
+                }
+
+                object patchPayload = isProfileImage
+                    ? new { profileimageurl = imageUrl }
+                    : new { coverurl = imageUrl };
+
+                var req = new HttpRequestMessage(HttpMethod.Patch, $"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
+                {
+                    Content = JsonContent.Create(patchPayload)
+                };
+                req.Headers.Add("Prefer", "return=representation");
+
+                var response = await _httpClient.SendAsync(req);
                 if (response.IsSuccessStatusCode)
                 {
-                    return await response.Content.ReadFromJsonAsync<TouristProfileModel>();
+                    return await GetProfileAsync(googleUserId);
                 }
-                return null;
             }
-            catch
+            catch (Exception ex)
             {
-                return null;
+                Console.WriteLine($"Error uploading tourist image: {ex.Message}");
             }
+            return null;
+        }
+
+        private class TouristRowDto
+        {
+            public string? TouristId { get; set; }
+            public string? GoogleUserId { get; set; }
+            public string? PhoneNumber { get; set; }
+            public string? Cnic { get; set; }
+            public int CityId { get; set; }
+            public string? CompleteAddress { get; set; }
+            public string? Bio { get; set; }
+            public string? ProfileImageUrl { get; set; }
+            public string? CoverUrl { get; set; }
+            public bool IsVerified { get; set; }
+            public DateTime CreatedAt { get; set; }
+            public GoogleUserNestedDto? GoogleUsers { get; set; }
+            public CityNestedDto? Cities { get; set; }
+        }
+
+        private class GoogleUserNestedDto
+        {
+            public string? FullName { get; set; }
+            public string? EmailAddress { get; set; }
+        }
+
+        private class CityNestedDto
+        {
+            public string? CityName { get; set; }
         }
     }
 }

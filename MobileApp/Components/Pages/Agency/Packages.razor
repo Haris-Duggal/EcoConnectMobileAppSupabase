@@ -271,7 +271,7 @@
 
         try
         {
-            var images = await Http.GetFromJsonAsync<List<PackageImageResponseModel>>($"api/Packages/{package.PackageId}/images");
+            var images = await DashboardService.GetPackageImagesAsync(package.PackageId);
             if (images != null)
             {
                 _packageImages = images;

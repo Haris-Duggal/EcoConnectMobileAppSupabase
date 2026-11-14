@@ -1,6 +1,15 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
 using IServices;
 using Models;
-using System.Net.Http.Json;
+using Models.Feed;
 
 namespace Services
 {
@@ -8,59 +17,149 @@ namespace Services
     {
         private readonly HttpClient _httpClient;
         private readonly IAuthService _authService;
+        private readonly IR2StorageService _r2Storage;
 
-        public FeedService(HttpClient httpClient, IAuthService authService)
+        private static readonly JsonSerializerOptions _jsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+        public FeedService(HttpClient httpClient, IAuthService authService, IR2StorageService r2Storage)
         {
             _httpClient = httpClient;
             _authService = authService;
+            _r2Storage = r2Storage;
         }
 
         public async Task<List<PostModel>> GetTimelineAsync(string googleUserId)
         {
-            var response = await _httpClient.GetAsync($"api/SocialFeed/timeline/{googleUserId}");
-            if (response.IsSuccessStatusCode)
+            try
             {
-                return await response.Content.ReadFromJsonAsync<List<PostModel>>() ?? new List<PostModel>();
+                var response = await _httpClient.PostAsJsonAsync(
+                    "rpc/sp_api_feed_gettimeline",
+                    new { p_google_user_id = googleUserId ?? string.Empty });
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var rows = await response.Content.ReadFromJsonAsync<List<TimelineRpcRow>>(_jsonOptions) ?? new List<TimelineRpcRow>();
+                    return rows.Select(r => new PostModel
+                    {
+                        PostId = r.PostId,
+                        AgencyId = r.AgencyId ?? string.Empty,
+                        AgencyName = r.AgencyName ?? string.Empty,
+                        AgencyLogoUrl = r.LogoUrl ?? string.Empty,
+                        ImageUrl = r.ImageUrl ?? string.Empty,
+                        Caption = r.Content ?? string.Empty,
+                        LikesCount = r.LikeCount,
+                        CommentsCount = r.CommentCount,
+                        IsLikedByMe = r.IsLikedByMe,
+                        CreatedAt = r.CreatedAt,
+                        RecentComments = r.CommentsJson ?? new List<CommentModel>()
+                    }).ToList();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching timeline: {ex.Message}");
             }
             return new List<PostModel>();
         }
 
         public async Task<List<PostModel>> GetAgencyPostsAsync(string agencyId)
         {
-            var response = await _httpClient.GetAsync($"api/SocialFeed/agency/{agencyId}/posts");
-            if (response.IsSuccessStatusCode)
+            if (string.IsNullOrWhiteSpace(agencyId))
+                return new List<PostModel>();
+
+            try
             {
-                return await response.Content.ReadFromJsonAsync<List<PostModel>>() ?? new List<PostModel>();
+                var viewerId = _authService.CurrentUser?.GoogleUserId ?? string.Empty;
+                var url = $"posts?agencyid=eq.{Uri.EscapeDataString(agencyId)}&select=*,agencies(agencyname,logourl,isverified),likes(googleuserid),comments(commentid,postid,googleuserid,content,createdat,googleusers(fullname,tourists(profileimageurl)))&order=createdat.desc";
+                var rows = await _httpClient.GetFromJsonAsync<List<PostJoinedRow>>(url, _jsonOptions) ?? new List<PostJoinedRow>();
+
+                return rows.Select(r =>
+                {
+                    var likes = r.Likes ?? new List<PostLikeDto>();
+                    var comments = r.Comments ?? new List<PostCommentJoinedDto>();
+                    return new PostModel
+                    {
+                        PostId = r.PostId,
+                        AgencyId = r.AgencyId ?? agencyId,
+                        AgencyName = r.Agencies?.AgencyName ?? string.Empty,
+                        AgencyLogoUrl = r.Agencies?.LogoUrl ?? string.Empty,
+                        ImageUrl = r.ImageUrl ?? string.Empty,
+                        Caption = r.Content ?? string.Empty,
+                        LikesCount = likes.Count,
+                        CommentsCount = comments.Count,
+                        IsLikedByMe = !string.IsNullOrEmpty(viewerId) && likes.Any(l => string.Equals(l.GoogleUserId, viewerId, StringComparison.OrdinalIgnoreCase)),
+                        CreatedAt = r.CreatedAt,
+                        RecentComments = comments
+                            .OrderByDescending(c => c.CreatedAt)
+                            .Select(c => new CommentModel
+                            {
+                                CommentId = c.CommentId,
+                                UserName = c.GoogleUsers?.FullName ?? "Traveler",
+                                Text = c.Content ?? string.Empty,
+                                CreatedAt = c.CreatedAt,
+                                ProfileImageUrl = c.GoogleUsers?.Tourists?.FirstOrDefault()?.ProfileImageUrl
+                            }).ToList()
+                    };
+                }).ToList();
             }
-            return new List<PostModel>();
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching agency posts: {ex.Message}");
+                return new List<PostModel>();
+            }
         }
 
         public async Task<List<StoryModel>> GetActiveStoriesAsync()
         {
-            var response = await _httpClient.GetAsync("api/SocialFeed/stories");
-            if (response.IsSuccessStatusCode)
+            try
             {
-                return await response.Content.ReadFromJsonAsync<List<StoryModel>>() ?? new List<StoryModel>();
+                var nowIso = Uri.EscapeDataString(DateTime.UtcNow.ToString("O"));
+                var url = $"stories?expiresat=gt.{nowIso}&select=*,agencies(agencyname,logourl,isverified)&order=createdat.desc";
+                var rows = await _httpClient.GetFromJsonAsync<List<StoryJoinedRow>>(url, _jsonOptions) ?? new List<StoryJoinedRow>();
+                return rows.Select(MapStoryRow).ToList();
             }
-            return new List<StoryModel>();
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching active stories: {ex.Message}");
+                return new List<StoryModel>();
+            }
         }
 
         public async Task<List<StoryModel>> GetAgencyStoriesAsync(string agencyId, bool? isArchived = null)
         {
-            var url = $"api/SocialFeed/agency/{agencyId}/stories" + (isArchived.HasValue ? $"?archived={isArchived.Value}" : "");
-            var response = await _httpClient.GetAsync(url);
-            if (response.IsSuccessStatusCode)
+            if (string.IsNullOrWhiteSpace(agencyId))
+                return new List<StoryModel>();
+
+            try
             {
-                return await response.Content.ReadFromJsonAsync<List<StoryModel>>() ?? new List<StoryModel>();
+                var url = $"stories?agencyid=eq.{Uri.EscapeDataString(agencyId)}&select=*,agencies(agencyname,logourl,isverified)&order=createdat.desc";
+                var rows = await _httpClient.GetFromJsonAsync<List<StoryJoinedRow>>(url, _jsonOptions) ?? new List<StoryJoinedRow>();
+                var stories = rows.Select(MapStoryRow).ToList();
+
+                if (isArchived.HasValue)
+                {
+                    stories = stories.Where(s => s.IsArchived == isArchived.Value).ToList();
+                }
+
+                return stories;
             }
-            return new List<StoryModel>();
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching agency stories: {ex.Message}");
+                return new List<StoryModel>();
+            }
         }
 
         public async Task<bool> ToggleLikeAsync(string googleUserId, long postId)
         {
             try
             {
-                var response = await _httpClient.PostAsync($"api/SocialFeed/post/{postId}/like/user/{googleUserId}", null);
+                var response = await _httpClient.PostAsJsonAsync(
+                    "rpc/sp_api_feed_togglelike",
+                    new { p_post_id = postId, p_google_user_id = googleUserId });
                 return response.IsSuccessStatusCode;
             }
             catch
@@ -71,32 +170,121 @@ namespace Services
 
         public async Task<CommentModel> AddCommentAsync(string googleUserId, long postId, string text)
         {
-            var request = new CommentRequestModel { Content = text, Text = text };
-            var response = await _httpClient.PostAsJsonAsync($"api/SocialFeed/post/{postId}/comment/user/{googleUserId}", request);
+            var payload = new
+            {
+                postid = postId,
+                googleuserid = googleUserId,
+                content = text
+            };
+
+            var req = new HttpRequestMessage(HttpMethod.Post, "comments")
+            {
+                Content = JsonContent.Create(payload)
+            };
+            req.Headers.Add("Prefer", "return=representation");
+
+            var response = await _httpClient.SendAsync(req);
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<CommentModel>() ?? new CommentModel();
+
+            var inserted = await response.Content.ReadFromJsonAsync<List<InsertedCommentRow>>(_jsonOptions);
+            var row = inserted?.FirstOrDefault();
+
+            return new CommentModel
+            {
+                CommentId = row?.CommentId ?? 0,
+                UserName = _authService.CurrentUser?.FullName ?? "You",
+                Text = text,
+                CreatedAt = row?.CreatedAt ?? DateTime.UtcNow
+            };
         }
 
         public async Task<PostModel> CreatePostAsync(string agencyId, PostRequestModel request)
         {
-            var response = await _httpClient.PostAsJsonAsync($"api/SocialFeed/agency/{agencyId}/post", request);
+            var payload = new
+            {
+                agencyid = agencyId,
+                content = request.Content,
+                imageurl = request.ImageUrl
+            };
+
+            var req = new HttpRequestMessage(HttpMethod.Post, "posts")
+            {
+                Content = JsonContent.Create(payload)
+            };
+            req.Headers.Add("Prefer", "return=representation");
+
+            var response = await _httpClient.SendAsync(req);
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<PostModel>() ?? new PostModel();
+
+            var inserted = await response.Content.ReadFromJsonAsync<List<PostJoinedRow>>(_jsonOptions);
+            var row = inserted?.FirstOrDefault();
+
+            return new PostModel
+            {
+                PostId = row?.PostId ?? 0,
+                AgencyId = agencyId,
+                Caption = request.Content,
+                ImageUrl = request.ImageUrl ?? string.Empty,
+                CreatedAt = row?.CreatedAt ?? DateTime.UtcNow
+            };
         }
 
         public async Task<StoryModel> CreateStoryAsync(string agencyId, StoryRequestModel request)
         {
-            var response = await _httpClient.PostAsJsonAsync($"api/SocialFeed/agency/{agencyId}/story", request);
+            var expiresAt = DateTime.UtcNow.AddHours(24);
+            var payload = new
+            {
+                agencyid = agencyId,
+                mediaurl = request.MediaUrl,
+                expiresat = expiresAt
+            };
+
+            var req = new HttpRequestMessage(HttpMethod.Post, "stories")
+            {
+                Content = JsonContent.Create(payload)
+            };
+            req.Headers.Add("Prefer", "return=representation");
+
+            var response = await _httpClient.SendAsync(req);
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<StoryModel>() ?? new StoryModel();
+
+            var inserted = await response.Content.ReadFromJsonAsync<List<StoryJoinedRow>>(_jsonOptions);
+            var row = inserted?.FirstOrDefault();
+
+            return new StoryModel
+            {
+                StoryId = row?.StoryId ?? 0,
+                AgencyId = agencyId,
+                MediaUrl = request.MediaUrl,
+                CreatedAt = row?.CreatedAt ?? DateTime.UtcNow,
+                ExpiresAt = row?.ExpiresAt ?? expiresAt
+            };
         }
 
         public async Task<bool> DeletePostAsync(long postId, string? agencyId = null)
         {
             try
             {
-                var url = $"api/SocialFeed/post/{postId}" + (!string.IsNullOrWhiteSpace(agencyId) ? $"?agencyId={agencyId}" : "");
-                var response = await _httpClient.DeleteAsync(url);
+                var filter = $"postid=eq.{postId}" + (!string.IsNullOrWhiteSpace(agencyId) ? $"&agencyid=eq.{Uri.EscapeDataString(agencyId)}" : "");
+                var existing = await _httpClient.GetFromJsonAsync<List<PostJoinedRow>>($"posts?{filter}&select=postid,imageurl", _jsonOptions);
+                var oldUrl = existing?.FirstOrDefault()?.ImageUrl;
+
+                if (!string.IsNullOrWhiteSpace(oldUrl))
+                {
+                    try
+                    {
+                        await _httpClient.PostAsJsonAsync("archivedmedia", new
+                        {
+                            sourcetype = "Post",
+                            referenceid = postId.ToString(),
+                            imageurl = oldUrl,
+                            purgeafter = DateTime.UtcNow.AddDays(30)
+                        });
+                    }
+                    catch { }
+                }
+
+                var response = await _httpClient.DeleteAsync($"posts?{filter}");
                 return response.IsSuccessStatusCode;
             }
             catch
@@ -109,8 +297,26 @@ namespace Services
         {
             try
             {
-                var url = $"api/SocialFeed/story/{storyId}" + (!string.IsNullOrWhiteSpace(agencyId) ? $"?agencyId={agencyId}" : "");
-                var response = await _httpClient.DeleteAsync(url);
+                var filter = $"storyid=eq.{storyId}" + (!string.IsNullOrWhiteSpace(agencyId) ? $"&agencyid=eq.{Uri.EscapeDataString(agencyId)}" : "");
+                var existing = await _httpClient.GetFromJsonAsync<List<StoryJoinedRow>>($"stories?{filter}&select=storyid,mediaurl", _jsonOptions);
+                var oldUrl = existing?.FirstOrDefault()?.MediaUrl;
+
+                if (!string.IsNullOrWhiteSpace(oldUrl))
+                {
+                    try
+                    {
+                        await _httpClient.PostAsJsonAsync("archivedmedia", new
+                        {
+                            sourcetype = "Story",
+                            referenceid = storyId.ToString(),
+                            imageurl = oldUrl,
+                            purgeafter = DateTime.UtcNow.AddDays(30)
+                        });
+                    }
+                    catch { }
+                }
+
+                var response = await _httpClient.DeleteAsync($"stories?{filter}");
                 return response.IsSuccessStatusCode;
             }
             catch
@@ -119,28 +325,111 @@ namespace Services
             }
         }
 
-        public async Task<string?> UploadFeedMediaAsync(string agencyId, System.IO.Stream fileStream, string fileName, string contentType)
+        public async Task<string?> UploadFeedMediaAsync(string agencyId, Stream fileStream, string fileName, string contentType)
         {
             try
             {
-                using var content = new MultipartFormDataContent();
-                using var streamContent = new StreamContent(fileStream);
-                streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
-                content.Add(streamContent, "file", fileName);
-
-                var response = await _httpClient.PostAsync($"api/SocialFeed/agency/{agencyId}/upload-media", content);
-
-                if (response.IsSuccessStatusCode)
-                {
-                    var result = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-                    return result.GetProperty("url").GetString();
-                }
-                return null;
+                return await _r2Storage.UploadImageAsync(fileStream, fileName, contentType, $"agencies/{agencyId}/feed");
             }
-            catch
+            catch (Exception ex)
             {
+                Console.WriteLine($"Error uploading feed media: {ex.Message}");
                 return null;
             }
+        }
+
+        private static StoryModel MapStoryRow(StoryJoinedRow r)
+        {
+            return new StoryModel
+            {
+                StoryId = r.StoryId,
+                AgencyId = r.AgencyId ?? string.Empty,
+                AgencyName = r.Agencies?.AgencyName ?? string.Empty,
+                LogoUrl = r.Agencies?.LogoUrl,
+                IsVerified = r.Agencies?.IsVerified ?? false,
+                MediaUrl = r.MediaUrl ?? string.Empty,
+                CreatedAt = r.CreatedAt,
+                ExpiresAt = r.ExpiresAt
+            };
+        }
+
+        private class TimelineRpcRow
+        {
+            public long PostId { get; set; }
+            public string? Content { get; set; }
+            public string? ImageUrl { get; set; }
+            public DateTime CreatedAt { get; set; }
+            public string? AgencyId { get; set; }
+            public string? AgencyName { get; set; }
+            public string? LogoUrl { get; set; }
+            public bool IsVerified { get; set; }
+            public int LikeCount { get; set; }
+            public int CommentCount { get; set; }
+            public bool IsLikedByMe { get; set; }
+
+            [JsonPropertyName("commentsjson")]
+            public List<CommentModel>? CommentsJson { get; set; }
+        }
+
+        private class PostJoinedRow
+        {
+            public long PostId { get; set; }
+            public string? AgencyId { get; set; }
+            public string? Content { get; set; }
+            public string? ImageUrl { get; set; }
+            public DateTime CreatedAt { get; set; }
+            public FeedAgencyNestedDto? Agencies { get; set; }
+            public List<PostLikeDto>? Likes { get; set; }
+            public List<PostCommentJoinedDto>? Comments { get; set; }
+        }
+
+        private class StoryJoinedRow
+        {
+            public long StoryId { get; set; }
+            public string? AgencyId { get; set; }
+            public string? MediaUrl { get; set; }
+            public DateTime ExpiresAt { get; set; }
+            public DateTime CreatedAt { get; set; }
+            public FeedAgencyNestedDto? Agencies { get; set; }
+        }
+
+        private class FeedAgencyNestedDto
+        {
+            public string? AgencyName { get; set; }
+            public string? LogoUrl { get; set; }
+            public bool IsVerified { get; set; }
+        }
+
+        private class PostLikeDto
+        {
+            public string? GoogleUserId { get; set; }
+        }
+
+        private class PostCommentJoinedDto
+        {
+            public long CommentId { get; set; }
+            public long PostId { get; set; }
+            public string? GoogleUserId { get; set; }
+            public string? Content { get; set; }
+            public DateTime CreatedAt { get; set; }
+            public CommentUserNestedDto? GoogleUsers { get; set; }
+        }
+
+        private class CommentUserNestedDto
+        {
+            public string? FullName { get; set; }
+            public List<CommentTouristAvatarDto>? Tourists { get; set; }
+        }
+
+        private class CommentTouristAvatarDto
+        {
+            public string? ProfileImageUrl { get; set; }
+        }
+
+        private class InsertedCommentRow
+        {
+            public long CommentId { get; set; }
+            public DateTime CreatedAt { get; set; }
         }
     }
 }
