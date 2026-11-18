@@ -78,10 +78,10 @@ namespace Services
                 var payload = new
                 {
                     googleuserid = googleUserId,
-                    phonenumber = model.PhoneNumber,
-                    cnic = model.CNIC,
+                    phonenumber = model.PhoneNumber?.Trim() ?? string.Empty,
+                    cnic = model.CNIC?.Trim() ?? string.Empty,
                     cityid = model.CityId,
-                    completeaddress = model.CompleteAddress,
+                    completeaddress = model.CompleteAddress?.Trim() ?? string.Empty,
                     bio = model.Bio,
                     profileimageurl = model.ProfileImageUrl,
                     coverurl = model.CoverUrl
@@ -112,10 +112,10 @@ namespace Services
             {
                 var payload = new
                 {
-                    phonenumber = model.PhoneNumber,
-                    cnic = model.CNIC,
+                    phonenumber = model.PhoneNumber?.Trim() ?? string.Empty,
+                    cnic = model.CNIC?.Trim() ?? string.Empty,
                     cityid = model.CityId,
-                    completeaddress = model.CompleteAddress,
+                    completeaddress = model.CompleteAddress?.Trim() ?? string.Empty,
                     bio = model.Bio
                 };
 
@@ -146,6 +146,21 @@ namespace Services
         public async Task<TouristProfileModel?> UploadCoverImageAsync(string googleUserId, Stream fileStream, string fileName, string contentType)
         {
             return await UploadImageInternalAsync(googleUserId, fileStream, fileName, contentType, isProfileImage: false);
+        }
+
+        public async Task<List<CityLookupModel>> GetCitiesAsync()
+        {
+            try
+            {
+                return await _httpClient.GetFromJsonAsync<List<CityLookupModel>>(
+                    "cities?select=cityid,cityname&order=cityname.asc",
+                    _jsonOptions) ?? new List<CityLookupModel>();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching cities: {ex.Message}");
+                return new List<CityLookupModel>();
+            }
         }
 
         private async Task<TouristProfileModel?> UploadImageInternalAsync(

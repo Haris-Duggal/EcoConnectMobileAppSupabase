@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -15,16 +16,18 @@ namespace Services
     {
         private readonly HttpClient _http;
         private readonly IAuthService _authService;
+        private readonly IR2StorageService? _r2Storage;
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
 
-        public BookingService(HttpClient http, IAuthService authService)
+        public BookingService(HttpClient http, IAuthService authService, IR2StorageService? r2Storage = null)
         {
             _http = http;
             _authService = authService;
+            _r2Storage = r2Storage;
         }
 
         public async Task<bool> CreateBookingAsync(BookingRequestModel request)
@@ -33,12 +36,16 @@ namespace Services
             if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
                 return false;
 
+            var addonIdsCsv = (request.AddonIds != null && request.AddonIds.Count > 0)
+                ? string.Join(",", request.AddonIds)
+                : null;
+
             var payload = new
             {
                 p_google_user_id = user.GoogleUserId,
                 p_schedule_id = request.ScheduleId,
                 p_total_amount = request.TotalAmount,
-                p_addon_ids = request.AddonIds ?? new List<int>()
+                p_addon_ids = addonIdsCsv
             };
 
             var response = await _http.PostAsJsonAsync("rpc/sp_api_tourist_createbooking", payload);
@@ -85,6 +92,7 @@ namespace Services
         public async Task<bool> UpdateBookingStatusAsync(string agencyId, long bookingId, string status, string? paymentStatus = null)
         {
             var resolvedPayment = paymentStatus ?? (string.Equals(status, "Confirmed", StringComparison.OrdinalIgnoreCase) ? "Paid" : status);
+            var updated = false;
 
             try
             {
@@ -98,26 +106,186 @@ namespace Services
 
                 var response = await _http.PostAsJsonAsync("rpc/sp_api_agency_updatebookingstatus", payload);
                 if (response.IsSuccessStatusCode)
-                    return true;
+                    updated = true;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"RPC sp_api_agency_updatebookingstatus failed, falling back to PATCH: {ex.Message}");
             }
 
+            if (!updated)
+            {
+                try
+                {
+                    var req = new HttpRequestMessage(HttpMethod.Patch, $"bookings?bookingid=eq.{bookingId}")
+                    {
+                        Content = JsonContent.Create(new { status = status, paymentstatus = resolvedPayment })
+                    };
+                    var patchRes = await _http.SendAsync(req);
+                    updated = patchRes.IsSuccessStatusCode;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            if (updated)
+            {
+                await SyncBookingConversationMembershipAsync(bookingId, status);
+            }
+
+            return updated;
+        }
+
+        private async Task SyncBookingConversationMembershipAsync(long bookingId, string status)
+        {
             try
             {
-                var req = new HttpRequestMessage(HttpMethod.Patch, $"bookings?bookingid=eq.{bookingId}")
+                var url = $"bookings?bookingid=eq.{bookingId}&select=bookingid,googleuserid,scheduleid,packageschedules(scheduleid,packageid,agencyid,startdate,packages(title),agencies(googleuserid))";
+                var rows = await _http.GetFromJsonAsync<List<BookingJoinedRow>>(url, _jsonOptions);
+                var booking = rows?.FirstOrDefault();
+                if (booking == null || !booking.ScheduleId.HasValue || string.IsNullOrWhiteSpace(booking.GoogleUserId))
+                    return;
+
+                var scheduleId = booking.ScheduleId.Value;
+                var sched = booking.PackageSchedules;
+                var agencyUserId = sched?.Agencies?.GoogleUserId ?? _authService.CurrentUser?.GoogleUserId ?? string.Empty;
+
+                var convRows = await _http.GetFromJsonAsync<List<ConversationSimpleDto>>(
+                    $"conversations?scheduleid=eq.{scheduleId}&select=conversationid,scheduleid,agencyid,agencyuserid",
+                    _jsonOptions);
+                var conv = convRows?.FirstOrDefault();
+
+                if (string.Equals(status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase))
                 {
-                    Content = JsonContent.Create(new { status = status, paymentstatus = resolvedPayment })
-                };
-                var patchRes = await _http.SendAsync(req);
-                return patchRes.IsSuccessStatusCode;
+                    if (conv == null && sched != null && !string.IsNullOrWhiteSpace(agencyUserId))
+                    {
+                        var insertReq = new HttpRequestMessage(HttpMethod.Post, "conversations")
+                        {
+                            Content = JsonContent.Create(new
+                            {
+                                scheduleid = scheduleId,
+                                agencyid = sched.AgencyId,
+                                agencyuserid = agencyUserId,
+                                groupname = $"{sched.Packages?.Title ?? "Expedition"} ({sched.StartDate:MMM dd})",
+                                status = "Active"
+                            })
+                        };
+                        insertReq.Headers.Add("Prefer", "return=representation");
+
+                        var insertRes = await _http.SendAsync(insertReq);
+                        if (insertRes.IsSuccessStatusCode)
+                        {
+                            var created = await insertRes.Content.ReadFromJsonAsync<List<ConversationSimpleDto>>(_jsonOptions);
+                            conv = created?.FirstOrDefault();
+                        }
+                    }
+
+                    if (conv != null && conv.ConversationId > 0)
+                    {
+                        var existingMembers = await _http.GetFromJsonAsync<List<ConversationMemberSimpleDto>>(
+                            $"conversationmembers?conversationid=eq.{conv.ConversationId}&select=conversationid,googleuserid,role",
+                            _jsonOptions) ?? new List<ConversationMemberSimpleDto>();
+
+                        if (!string.IsNullOrWhiteSpace(agencyUserId) &&
+                            !existingMembers.Any(m => string.Equals(m.GoogleUserId, agencyUserId, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            await _http.PostAsJsonAsync("conversationmembers", new
+                            {
+                                conversationid = conv.ConversationId,
+                                googleuserid = agencyUserId,
+                                role = "Admin"
+                            });
+                        }
+
+                        if (!existingMembers.Any(m => string.Equals(m.GoogleUserId, booking.GoogleUserId, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            await _http.PostAsJsonAsync("conversationmembers", new
+                            {
+                                conversationid = conv.ConversationId,
+                                googleuserid = booking.GoogleUserId,
+                                role = "Member"
+                            });
+                        }
+                    }
+                }
+                else if (string.Equals(status, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(status, "Rejected", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (conv != null && conv.ConversationId > 0)
+                    {
+                        await _http.DeleteAsync(
+                            $"conversationmembers?conversationid=eq.{conv.ConversationId}&googleuserid=eq.{Uri.EscapeDataString(booking.GoogleUserId)}&role=neq.Admin");
+                    }
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                Console.WriteLine($"Error syncing booking conversation membership: {ex.Message}");
             }
+        }
+
+        public async Task<List<TripWallMediaModel>> GetTripWallMediaAsync(IEnumerable<int> scheduleIds)
+        {
+            var ids = scheduleIds?.Distinct().ToList() ?? new List<int>();
+            if (ids.Count == 0)
+                return new List<TripWallMediaModel>();
+
+            try
+            {
+                var csv = string.Join(",", ids);
+                return await _http.GetFromJsonAsync<List<TripWallMediaModel>>(
+                    $"tripwallmedia?scheduleid=in.({csv})&order=createdat.desc",
+                    _jsonOptions) ?? new List<TripWallMediaModel>();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching trip wall media: {ex.Message}");
+                return new List<TripWallMediaModel>();
+            }
+        }
+
+        public async Task<TripWallMediaModel?> UploadTripWallMediaAsync(
+            int scheduleId,
+            string googleUserId,
+            Stream fileStream,
+            string fileName,
+            string contentType,
+            string? caption = null)
+        {
+            if (_r2Storage == null || scheduleId <= 0 || string.IsNullOrWhiteSpace(googleUserId))
+                return null;
+
+            try
+            {
+                var imageUrl = await _r2Storage.UploadImageAsync(fileStream, fileName, contentType, $"tripwall/{scheduleId}");
+                var req = new HttpRequestMessage(HttpMethod.Post, "tripwallmedia")
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        scheduleid = scheduleId,
+                        googleuserid = googleUserId,
+                        imageurl = imageUrl,
+                        caption = caption,
+                        isapproved = true
+                    })
+                };
+                req.Headers.Add("Prefer", "return=representation");
+
+                var res = await _http.SendAsync(req);
+                if (res.IsSuccessStatusCode)
+                {
+                    var inserted = await res.Content.ReadFromJsonAsync<List<TripWallMediaModel>>(_jsonOptions);
+                    return inserted?.FirstOrDefault();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error uploading trip wall memory: {ex.Message}");
+            }
+            return null;
         }
 
         private static BookingResponseModel MapBookingRow(BookingJoinedRow r)
@@ -192,6 +360,12 @@ namespace Services
             public TimeSpan? StartTime { get; set; }
             public DateTime? CompletedAt { get; set; }
             public BookingPackageDto? Packages { get; set; }
+            public BookingAgencyDto? Agencies { get; set; }
+        }
+
+        private class BookingAgencyDto
+        {
+            public string? GoogleUserId { get; set; }
         }
 
         private class BookingPackageDto
@@ -205,6 +379,21 @@ namespace Services
         {
             public string? ImageUrl { get; set; }
             public bool IsThumbnail { get; set; }
+        }
+
+        private class ConversationSimpleDto
+        {
+            public long ConversationId { get; set; }
+            public int ScheduleId { get; set; }
+            public string? AgencyId { get; set; }
+            public string? AgencyUserId { get; set; }
+        }
+
+        private class ConversationMemberSimpleDto
+        {
+            public long ConversationId { get; set; }
+            public string? GoogleUserId { get; set; }
+            public string? Role { get; set; }
         }
     }
 }

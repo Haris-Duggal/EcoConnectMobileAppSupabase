@@ -103,7 +103,7 @@ else
                     <h2 class="text-headline-sm font-headline-sm text-primary">Completed Trips</h2>
                     <p class="text-body-sm font-body-sm text-on-surface-variant">Your stamped environmental passport</p>
                 </div>
-                <button class="text-label-md font-label-md text-secondary hover:underline" type="button">View All</button>
+                <button class="text-label-md font-label-md text-secondary hover:underline" type="button" @onclick='() => Navigation.NavigateTo("/wall")'>View All</button>
             </div>
             
             <div class="flex gap-space-md overflow-x-auto custom-scrollbar -mx-screen-edge-mobile px-screen-edge-mobile pb-2 snap-x snap-mandatory">
@@ -111,7 +111,8 @@ else
                 {
                     @foreach (var trip in _completedTrips)
                     {
-                        <article class="min-w-[240px] max-w-[240px] snap-start bg-surface-container-lowest rounded-[20px] overflow-hidden border border-outline-variant/30 shadow-sm shrink-0">
+                        <article class="min-w-[240px] max-w-[240px] snap-start bg-surface-container-lowest rounded-[20px] overflow-hidden border border-outline-variant/30 shadow-sm shrink-0 cursor-pointer active:scale-95 transition-transform"
+                                 @onclick='() => Navigation.NavigateTo("/wall")'>
                             <div class="relative h-32 w-full">
                                 <img class="w-full h-full object-cover" src="@(string.IsNullOrEmpty(trip.CoverImage) ? "https://images.unsplash.com/photo-1588614959060-4d144f28b207?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=60" : trip.CoverImage)" />
                                 <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-surface/90 backdrop-blur-md text-primary text-label-sm font-label-sm flex items-center gap-1">

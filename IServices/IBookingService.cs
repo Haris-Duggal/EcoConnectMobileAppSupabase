@@ -9,5 +9,7 @@ namespace IServices
         Task<System.Collections.Generic.List<BookingResponseModel>> GetMyBookingsAsync(string googleUserId);
         Task<System.Collections.Generic.List<BookingResponseModel>> GetAgencyScheduleBookingsAsync(string agencyId, int scheduleId);
         Task<bool> UpdateBookingStatusAsync(string agencyId, long bookingId, string status, string? paymentStatus = null);
+        Task<System.Collections.Generic.List<TripWallMediaModel>> GetTripWallMediaAsync(System.Collections.Generic.IEnumerable<int> scheduleIds);
+        Task<TripWallMediaModel?> UploadTripWallMediaAsync(int scheduleId, string googleUserId, System.IO.Stream fileStream, string fileName, string contentType, string? caption = null);
     }
 }
