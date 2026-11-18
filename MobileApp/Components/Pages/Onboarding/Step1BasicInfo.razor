@@ -11,9 +11,18 @@
 <div class="min-h-screen bg-surface flex flex-col pt-14 pb-10 px-screen-edge-mobile custom-scrollbar overflow-y-auto">
     <!-- Header -->
     <div class="mb-8">
-        <div class="flex items-center gap-2 mb-2">
-            <span class="material-symbols-outlined text-primary text-3xl">travel_explore</span>
-            <h1 class="text-headline-sm font-headline-sm font-bold text-primary">Complete Profile</h1>
+        <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-primary text-3xl">travel_explore</span>
+                <h1 class="text-headline-sm font-headline-sm font-bold text-primary">@(_isEditing ? "Edit Profile" : "Complete Profile")</h1>
+            </div>
+            @if (_isEditing)
+            {
+                <button type="button" @onclick='() => Navigation.NavigateTo("/profile")' class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1">
+                    <span class="material-symbols-outlined text-sm">close</span>
+                    <span>Cancel</span>
+                </button>
+            }
         </div>
         <p class="text-body-sm text-on-surface-variant">Step 1 of 3: Let's get your basic information setup.</p>
         
@@ -29,24 +38,23 @@
 
         <div class="flex flex-col gap-1">
             <label class="text-label-sm font-label-sm text-primary font-medium">Phone Number *</label>
-            <InputText @bind-Value="_model.PhoneNumber" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="e.g. 0300-1234567" />
+            <InputText @bind-Value="_model.PhoneNumber" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="e.g. 03001234567" />
             <ValidationMessage For="@(() => _model.PhoneNumber)" class="text-error text-xs" />
         </div>
 
         <div class="flex flex-col gap-1">
             <label class="text-label-sm font-label-sm text-primary font-medium">CNIC (Optional)</label>
-            <InputText @bind-Value="_model.CNIC" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="e.g. 12345-1234567-1" />
+            <InputText @bind-Value="_model.CNIC" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="e.g. 3520212345671" />
             <ValidationMessage For="@(() => _model.CNIC)" class="text-error text-xs" />
         </div>
 
         <div class="flex flex-col gap-1">
             <label class="text-label-sm font-label-sm text-primary font-medium">City *</label>
             <InputSelect @bind-Value="_model.CityId" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all appearance-none">
-                <option value="1">Islamabad</option>
-                <option value="2">Lahore</option>
-                <option value="3">Karachi</option>
-                <option value="4">Skardu</option>
-                <option value="5">Gilgit</option>
+                @foreach (var city in _cities)
+                {
+                    <option value="@city.CityId">@city.CityName</option>
+                }
             </InputSelect>
             <ValidationMessage For="@(() => _model.CityId)" class="text-error text-xs" />
         </div>
@@ -71,33 +79,104 @@
             </div>
         }
 
-        <div class="mt-auto pt-4">
-            <button type="submit" disabled="@_isLoading" class="w-full h-14 rounded-full bg-primary text-on-primary font-label-lg shadow-md active:scale-[0.98] transition-transform flex items-center justify-center disabled:opacity-70">
-                @if (_isLoading)
+        <div class="mt-auto pt-4 flex flex-col gap-2.5">
+            <button type="submit" disabled="@_isLoading" @onclick="() => _returnToProfileAfterSave = false" class="w-full h-14 rounded-full bg-primary text-on-primary font-label-lg shadow-md active:scale-[0.98] transition-transform flex items-center justify-center disabled:opacity-70">
+                @if (_isLoading && !_returnToProfileAfterSave)
                 {
                     <span class="material-symbols-outlined animate-spin mr-2">refresh</span>
                     <span>Saving...</span>
                 }
                 else
                 {
-                    <span>Continue</span>
+                    <span>@(_isEditing ? "Save & Update Photos" : "Continue")</span>
                     <span class="material-symbols-outlined ml-2">arrow_forward</span>
                 }
             </button>
+
+            @if (_isEditing)
+            {
+                <button type="submit" disabled="@_isLoading" @onclick="() => _returnToProfileAfterSave = true" class="w-full h-12 rounded-full bg-surface-container-high text-primary font-label-md font-bold active:scale-[0.98] transition-transform flex items-center justify-center disabled:opacity-70">
+                    @if (_isLoading && _returnToProfileAfterSave)
+                    {
+                        <span class="material-symbols-outlined animate-spin mr-2">refresh</span>
+                        <span>Saving...</span>
+                    }
+                    else
+                    {
+                        <span class="material-symbols-outlined mr-1.5 text-[18px]">check</span>
+                        <span>Save &amp; Return to Profile</span>
+                    }
+                </button>
+            }
         </div>
     </EditForm>
 </div>
 
 @code {
     private TouristRequestModel _model = new() { CityId = 1 };
+    private List<CityLookupModel> _cities = new()
+    {
+        new() { CityId = 1, CityName = "Islamabad" },
+        new() { CityId = 2, CityName = "Lahore" },
+        new() { CityId = 3, CityName = "Peshawar" },
+        new() { CityId = 4, CityName = "Karachi" },
+        new() { CityId = 5, CityName = "Quetta" },
+        new() { CityId = 6, CityName = "Rawalpindi" },
+        new() { CityId = 7, CityName = "Murree" },
+        new() { CityId = 8, CityName = "Naran" },
+        new() { CityId = 9, CityName = "Bahawalpur" },
+        new() { CityId = 10, CityName = "Multan" },
+        new() { CityId = 11, CityName = "Faisalabad" },
+        new() { CityId = 12, CityName = "Gilgit" },
+        new() { CityId = 13, CityName = "Skardu" },
+        new() { CityId = 14, CityName = "Swat" },
+        new() { CityId = 15, CityName = "Chitral" },
+        new() { CityId = 16, CityName = "Abbottabad" }
+    };
     private bool _isLoading;
+    private bool _isEditing;
+    private bool _returnToProfileAfterSave;
     private string? _errorMessage;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         if (!AuthService.IsLoggedIn)
         {
             Navigation.NavigateTo("/");
+            return;
+        }
+
+        try
+        {
+            var fetchedCities = await TouristService.GetCitiesAsync();
+            if (fetchedCities != null && fetchedCities.Count > 0)
+            {
+                _cities = fetchedCities;
+            }
+
+            var user = AuthService.CurrentUser;
+            if (user != null && !string.IsNullOrEmpty(user.GoogleUserId))
+            {
+                var existing = await TouristService.GetProfileAsync(user.GoogleUserId);
+                if (existing != null)
+                {
+                    _isEditing = true;
+                    _model = new TouristRequestModel
+                    {
+                        PhoneNumber = existing.PhoneNumber,
+                        CNIC = existing.CNIC,
+                        CityId = existing.CityId > 0 ? existing.CityId : 1,
+                        CompleteAddress = existing.CompleteAddress,
+                        Bio = existing.Bio,
+                        ProfileImageUrl = existing.ProfileImageUrl,
+                        CoverUrl = existing.CoverUrl
+                    };
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error initializing Step1BasicInfo: {ex.Message}");
         }
     }
 
@@ -114,11 +193,18 @@
                 var profile = await TouristService.CreateProfileAsync(user.GoogleUserId, _model);
                 if (profile != null)
                 {
-                    Navigation.NavigateTo("/onboarding/step2");
+                    if (_returnToProfileAfterSave)
+                    {
+                        Navigation.NavigateTo("/profile");
+                    }
+                    else
+                    {
+                        Navigation.NavigateTo("/onboarding/step2");
+                    }
                 }
                 else
                 {
-                    _errorMessage = "Failed to create profile. Please check your connection.";
+                    _errorMessage = "Failed to save profile. Please check your connection and try again.";
                 }
             }
         }

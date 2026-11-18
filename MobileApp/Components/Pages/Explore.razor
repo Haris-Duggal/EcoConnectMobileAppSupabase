@@ -1,4 +1,5 @@
 @page "/market"
+@page "/explore"
 @using Models
 @using IServices
 @inject ITourService TourService
@@ -103,7 +104,8 @@
             return Packages.Where(p => 
                 p.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 p.AgencyName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                p.Difficulty.Contains(q, StringComparison.OrdinalIgnoreCase)
+                p.Difficulty.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                p.IncludedFeature.Contains(q, StringComparison.OrdinalIgnoreCase)
             ).ToList();
         }
     }

@@ -31,6 +31,19 @@
         </div>
     </section>
 
+    @if (!string.IsNullOrEmpty(_statusMessage))
+    {
+        <div class="p-3 rounded-2xl @(_isSuccess ? "bg-emerald-500/15 text-emerald-800 border-emerald-500/30" : "bg-error/10 text-error border-error/20") border text-xs font-semibold flex items-center justify-between shadow-xs">
+            <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-[18px]">@(_isSuccess ? "check_circle" : "error")</span>
+                <span>@_statusMessage</span>
+            </div>
+            <button type="button" @onclick="() => _statusMessage = null" class="opacity-70 hover:opacity-100">
+                <span class="material-symbols-outlined text-[16px]">close</span>
+            </button>
+        </div>
+    }
+
     @if (_isLoading)
     {
         <div class="flex justify-center py-8">
@@ -47,22 +60,25 @@
     }
     else
     {
+        var pinnedTrip = _selectedTrip ?? _completedTrips.First();
+        var pinnedPhotosCount = GetTripPhotoCount(pinnedTrip);
+
         <!-- Featured Memory Hero Card -->
         <section>
             <div class="flex items-center justify-between mb-3 px-1">
                 <div class="flex items-center gap-2">
                     <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-                    <h3 class="text-label-lg font-label-lg text-primary uppercase tracking-wide">Pinned Trip Walls</h3>
+                    <h3 class="text-label-lg font-label-lg text-primary uppercase tracking-wide">Selected Trip Wall</h3>
                 </div>
                 <span class="text-label-sm font-label-sm text-secondary font-medium flex items-center gap-1">
-                    <span class="material-symbols-outlined text-[15px]">push_pin</span> Pinned Expedition
+                    <span class="material-symbols-outlined text-[15px]">push_pin</span> Active Expedition Wall
                 </span>
             </div>
             
             <article class="relative rounded-2xl overflow-hidden shadow-md group border border-primary/10 bg-surface-container-lowest">
                 <div class="aspect-[16/10] w-full relative overflow-hidden">
                     <img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out" 
-                         src="@(string.IsNullOrEmpty(_completedTrips.First().CoverImage) ? "https://images.unsplash.com/photo-1542332213-9b5a5a3fad35?auto=format&fit=crop&q=80&w=800" : _completedTrips.First().CoverImage)">
+                         src="@GetTripCoverImage(pinnedTrip)">
                     
                     <div class="absolute inset-0 bg-gradient-to-t from-primary/90 via-primary/30 to-transparent"></div>
                     
@@ -77,15 +93,9 @@
                         <div class="flex justify-between items-start gap-2">
                             <div>
                                 <div class="flex items-center gap-2 mb-1">
-                                    <span class="text-label-sm font-label-sm text-on-surface-variant whitespace-nowrap">48 photos by attendees</span>
+                                    <span class="text-label-sm font-label-sm text-on-surface-variant whitespace-nowrap">@pinnedPhotosCount @(pinnedPhotosCount == 1 ? "photo" : "photos") uploaded by attendees</span>
                                 </div>
-                                <h4 class="text-headline-sm font-headline-sm text-primary">@_completedTrips.First().Title</h4>
-                            </div>
-                            <div class="flex flex-col items-end shrink-0 gap-1">
-                                <button class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-high/70 hover:bg-surface-container-high transition-colors text-error">
-                                    <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">favorite</span>
-                                    <span class="fav-count text-label-sm font-label-sm text-primary font-semibold">142</span>
-                                </button>
+                                <h4 class="text-headline-sm font-headline-sm text-primary">@pinnedTrip.Title</h4>
                             </div>
                         </div>
                     </div>
@@ -93,7 +103,29 @@
             </article>
         </section>
 
-        <!-- Masonry Grid of Photo Cards -->
+        <!-- Uploaded Memories Gallery for Selected Trip -->
+        @if (_wallMedia.Any(m => m.ScheduleId == pinnedTrip.ScheduleId))
+        {
+            <section class="mt-6">
+                <div class="flex items-center justify-between mb-3 px-1">
+                    <h3 class="text-headline-sm font-headline-sm text-primary">Uploaded Memories</h3>
+                    <span class="text-label-sm font-label-sm text-on-surface-variant">@pinnedPhotosCount @(pinnedPhotosCount == 1 ? "Photo" : "Photos")</span>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    @foreach (var media in _wallMedia.Where(m => m.ScheduleId == pinnedTrip.ScheduleId))
+                    {
+                        <div class="rounded-2xl overflow-hidden border border-primary/10 bg-surface-container-lowest shadow-xs aspect-square relative">
+                            <img src="@media.ImageUrl" class="w-full h-full object-cover" alt="Trip memory" />
+                            <div class="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-lg bg-black/50 backdrop-blur-xs text-white text-[10px]">
+                                @media.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        <!-- Masonry Grid of Attended Trip Cards -->
         <section class="mt-6">
             <div class="flex items-center justify-between mb-3 px-1">
                 <h3 class="text-headline-sm font-headline-sm text-primary">Attended Trips</h3>
@@ -103,19 +135,18 @@
             <div class="grid grid-cols-2 gap-3.5">
                 @foreach (var trip in _completedTrips)
                 {
-                    <article class="bg-surface-container-lowest rounded-2xl overflow-hidden border border-primary/10 shadow-sm flex flex-col group cursor-pointer active:scale-[0.98] transition-transform">
+                    var photoCount = GetTripPhotoCount(trip);
+                    var isSelected = pinnedTrip.BookingId == trip.BookingId;
+                    <article @onclick="() => _selectedTrip = trip"
+                             class="bg-surface-container-lowest rounded-2xl overflow-hidden border @(isSelected ? "border-primary ring-2 ring-primary/20" : "border-primary/10") shadow-sm flex flex-col group cursor-pointer active:scale-[0.98] transition-transform">
                         <div class="relative aspect-[4/5] overflow-hidden">
                             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
-                                 src="@(string.IsNullOrEmpty(trip.CoverImage) ? "https://images.unsplash.com/photo-1506905925346-21bda4d32df4?auto=format&fit=crop&q=80&w=400" : trip.CoverImage)">
+                                 src="@GetTripCoverImage(trip)">
                             
                             <div class="absolute inset-0 bg-gradient-to-t from-primary/80 via-transparent to-black/20"></div>
                             
-                            <button class="absolute top-2 right-2 w-7 h-7 rounded-full bg-surface-container-lowest/80 backdrop-blur-md flex items-center justify-center text-error shadow-sm active:scale-90 transition-transform">
-                                <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">favorite</span>
-                            </button>
-                            
                             <div class="absolute bottom-2 left-2 right-2 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest/80 backdrop-blur-md border border-white/50 flex items-center justify-between">
-                                <span class="text-label-sm font-label-sm text-primary font-medium truncate">26 Photos</span>
+                                <span class="text-label-sm font-label-sm text-primary font-medium truncate">@photoCount @(photoCount == 1 ? "Photo" : "Photos")</span>
                             </div>
                         </div>
                         
@@ -133,13 +164,24 @@
         </section>
 
         <section class="my-6 text-center">
-            <button class="w-full py-4 px-6 rounded-full bg-primary text-surface font-label-lg text-label-lg flex items-center justify-center gap-2 shadow-md hover:bg-primary-container active:scale-[0.98] transition-all">
-                <span class="material-symbols-outlined text-xl">photo_camera</span>
-                <span>Upload Trip Memory to Wall</span>
+            <button type="button"
+                    disabled="@_isUploading"
+                    @onclick="HandleUploadMemoryAsync"
+                    class="w-full py-4 px-6 rounded-full bg-primary text-surface font-label-lg text-label-lg flex items-center justify-center gap-2 shadow-md hover:bg-primary-container active:scale-[0.98] transition-all disabled:opacity-60">
+                @if (_isUploading)
+                {
+                    <span class="material-symbols-outlined animate-spin text-xl">refresh</span>
+                    <span>Uploading Memory...</span>
+                }
+                else
+                {
+                    <span class="material-symbols-outlined text-xl">photo_camera</span>
+                    <span>Upload Trip Memory to Wall</span>
+                }
             </button>
             <p class="text-label-sm font-label-sm text-outline mt-2 flex items-center justify-center gap-1">
                 <span class="material-symbols-outlined text-xs">verified</span> 
-                Available for verified attendees
+                Uploading to: @(pinnedTrip.Title)
             </p>
         </section>
     }
@@ -147,7 +189,12 @@
 
 @code {
     private bool _isLoading = true;
+    private bool _isUploading = false;
+    private string? _statusMessage;
+    private bool _isSuccess;
     private List<BookingResponseModel> _completedTrips = new();
+    private List<TripWallMediaModel> _wallMedia = new();
+    private BookingResponseModel? _selectedTrip;
 
     protected override async Task OnInitializedAsync()
     {
@@ -156,8 +203,94 @@
         {
             var allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
             _completedTrips = allBookings.Where(b => b.Status == "Completed").ToList();
+            _selectedTrip = _completedTrips.FirstOrDefault();
+
+            var scheduleIds = _completedTrips
+                .Where(t => t.ScheduleId.HasValue)
+                .Select(t => t.ScheduleId!.Value)
+                .Distinct()
+                .ToList();
+
+            if (scheduleIds.Count > 0)
+            {
+                _wallMedia = await BookingService.GetTripWallMediaAsync(scheduleIds);
+            }
         }
         
         _isLoading = false;
+    }
+
+    private int GetTripPhotoCount(BookingResponseModel trip)
+    {
+        if (!trip.ScheduleId.HasValue) return 0;
+        return _wallMedia.Count(m => m.ScheduleId == trip.ScheduleId.Value);
+    }
+
+    private string GetTripCoverImage(BookingResponseModel trip)
+    {
+        if (!string.IsNullOrEmpty(trip.CoverImage))
+            return trip.CoverImage;
+
+        var firstUploaded = trip.ScheduleId.HasValue
+            ? _wallMedia.FirstOrDefault(m => m.ScheduleId == trip.ScheduleId.Value)?.ImageUrl
+            : null;
+
+        return !string.IsNullOrEmpty(firstUploaded)
+            ? firstUploaded
+            : "https://images.unsplash.com/photo-1542332213-9b5a5a3fad35?auto=format&fit=crop&q=80&w=800";
+    }
+
+    private async Task HandleUploadMemoryAsync()
+    {
+        var user = AuthService.CurrentUser;
+        var targetTrip = _selectedTrip ?? _completedTrips.FirstOrDefault();
+        if (user == null || targetTrip == null || !targetTrip.ScheduleId.HasValue)
+            return;
+
+        _statusMessage = null;
+        try
+        {
+            var photos = await Microsoft.Maui.Media.MediaPicker.Default.PickPhotosAsync(new Microsoft.Maui.Media.MediaPickerOptions
+            {
+                Title = "Select a trip memory photo"
+            });
+
+            var photo = photos?.FirstOrDefault();
+            if (photo == null)
+                return;
+
+            _isUploading = true;
+            StateHasChanged();
+
+            using var stream = await photo.OpenReadAsync();
+            var contentType = string.IsNullOrWhiteSpace(photo.ContentType) ? "image/jpeg" : photo.ContentType;
+            var uploaded = await BookingService.UploadTripWallMediaAsync(
+                targetTrip.ScheduleId.Value,
+                user.GoogleUserId,
+                stream,
+                photo.FileName,
+                contentType);
+
+            if (uploaded != null)
+            {
+                _wallMedia.Insert(0, uploaded);
+                _isSuccess = true;
+                _statusMessage = "Trip memory uploaded to the wall!";
+            }
+            else
+            {
+                _isSuccess = false;
+                _statusMessage = "Failed to upload trip memory. Please try again.";
+            }
+        }
+        catch (Exception ex)
+        {
+            _isSuccess = false;
+            _statusMessage = $"Upload error: {ex.Message}";
+        }
+        finally
+        {
+            _isUploading = false;
+        }
     }
 }

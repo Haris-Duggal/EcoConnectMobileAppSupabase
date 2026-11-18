@@ -396,6 +396,7 @@
         await UpdateStatusAsync(b, "Cancelled");
     }
     private bool _isLoading = true;
+    private string _agencyId = string.Empty;
     private string _activeTab = "Upcoming";
     private string _statusFilter = "Pending";
     private string _searchKeyword = string.Empty;
@@ -418,17 +419,21 @@
             return;
         }
 
-        var agencyId = AuthService.CurrentUser?.AgencyId;
+        _agencyId = AuthService.CurrentUser?.AgencyId ?? string.Empty;
         var googleUserId = AuthService.CurrentUser?.GoogleUserId;
-        if (string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
+        if (string.IsNullOrEmpty(_agencyId) && !string.IsNullOrEmpty(googleUserId))
         {
             var agency = await AgencyService.GetAgencyProfileAsync(googleUserId);
-            agencyId = agency?.AgencyId;
+            _agencyId = agency?.AgencyId ?? string.Empty;
+            if (!string.IsNullOrEmpty(_agencyId) && AuthService.CurrentUser != null)
+            {
+                AuthService.CurrentUser.AgencyId = _agencyId;
+            }
         }
 
-        if (!string.IsNullOrEmpty(agencyId))
+        if (!string.IsNullOrEmpty(_agencyId))
         {
-            await LoadBookingsAsync(agencyId);
+            await LoadBookingsAsync(_agencyId);
         }
         
         _isLoading = false;
@@ -456,7 +461,7 @@
 
     private async Task UpdateStatusAsync(BookingResponseModel booking, string newStatus)
     {
-        var agencyId = AuthService.CurrentUser?.AgencyId;
+        var agencyId = !string.IsNullOrEmpty(_agencyId) ? _agencyId : AuthService.CurrentUser?.AgencyId;
         if (string.IsNullOrEmpty(agencyId)) return;
 
         _updatingBookingId = booking.BookingId;
@@ -576,7 +581,8 @@
 
     private bool IsStatusConfirmed(string? status) =>
         string.Equals(status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase);
+        string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "Completed", StringComparison.OrdinalIgnoreCase);
 
     private bool IsStatusCancelled(string? status) =>
         string.Equals(status, "Cancelled", StringComparison.OrdinalIgnoreCase) ||

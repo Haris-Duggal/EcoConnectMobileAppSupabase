@@ -32,8 +32,12 @@ namespace Services
                 var response = await _http.PostAsJsonAsync("rpc/sp_api_marketplace_gettours", new { });
                 if (response.IsSuccessStatusCode)
                 {
-                    var tours = await response.Content.ReadFromJsonAsync<List<TourPackageModel>>(_jsonOptions);
-                    return tours ?? new List<TourPackageModel>();
+                    var tours = await response.Content.ReadFromJsonAsync<List<TourPackageModel>>(_jsonOptions) ?? new List<TourPackageModel>();
+                    if (tours.Count > 0)
+                    {
+                        await EnrichToursMetadataAsync(tours);
+                    }
+                    return tours;
                 }
             }
             catch (Exception ex)
@@ -41,6 +45,66 @@ namespace Services
                 Console.WriteLine($"Error fetching featured tours: {ex.Message}");
             }
             return new List<TourPackageModel>();
+        }
+
+        private async Task EnrichToursMetadataAsync(List<TourPackageModel> tours)
+        {
+            try
+            {
+                var scheduleIdsCsv = string.Join(",", tours.Select(t => t.ScheduleId).Distinct());
+                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,maxparticipants,agencies(isverified),bookings(status),packages(packageid,averagerating,totalreviewscount,packageservices(services(servicename)))";
+                var metaRows = await _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(enrichUrl, _jsonOptions);
+                if (metaRows == null)
+                    return;
+
+                var lookup = metaRows.ToDictionary(m => m.ScheduleId, m => m);
+                foreach (var tour in tours)
+                {
+                    tour.CoverImage ??= string.Empty;
+                    tour.AgencyName ??= string.Empty;
+                    tour.Title ??= string.Empty;
+
+                    if (lookup.TryGetValue(tour.ScheduleId, out var meta))
+                    {
+                        var activeBookings = meta.Bookings?.Count(b =>
+                            !string.Equals(b.Status, "Cancelled", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(b.Status, "Rejected", StringComparison.OrdinalIgnoreCase)) ?? 0;
+
+                        if (meta.MaxParticipants > 0)
+                        {
+                            tour.SpotsLeft = Math.Max(0, meta.MaxParticipants - activeBookings);
+                        }
+
+                        if (meta.Agencies != null)
+                        {
+                            tour.IsGuideVerified = meta.Agencies.IsVerified;
+                        }
+
+                        var pkg = meta.Packages;
+                        if (pkg != null)
+                        {
+                            if (pkg.AverageRating > 0)
+                                tour.Rating = Math.Round((double)pkg.AverageRating, 1);
+
+                            if (pkg.TotalReviewsCount > 0)
+                                tour.ReviewsCount = pkg.TotalReviewsCount;
+
+                            var firstService = pkg.PackageServices?
+                                .Select(ps => ps.Services?.ServiceName)
+                                .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+
+                            if (!string.IsNullOrWhiteSpace(firstService))
+                            {
+                                tour.IncludedFeature = firstService!;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error enriching tour metadata: {ex.Message}");
+            }
         }
 
         public async Task<TourDetailsModel?> GetTourDetailsAsync(int scheduleId)
@@ -91,6 +155,38 @@ namespace Services
                 Console.WriteLine($"Error fetching tour details for schedule {scheduleId}: {ex.Message}");
                 return null;
             }
+        }
+
+        private class ScheduleEnrichDto
+        {
+            public int ScheduleId { get; set; }
+            public int MaxParticipants { get; set; }
+            public AgencyVerifiedDto? Agencies { get; set; }
+            public List<BookingStatusDto>? Bookings { get; set; }
+            public PackageEnrichDto? Packages { get; set; }
+        }
+
+        private class AgencyVerifiedDto
+        {
+            public bool IsVerified { get; set; }
+        }
+
+        private class BookingStatusDto
+        {
+            public string? Status { get; set; }
+        }
+
+        private class PackageEnrichDto
+        {
+            public string? PackageId { get; set; }
+            public decimal AverageRating { get; set; }
+            public int TotalReviewsCount { get; set; }
+            public List<PackageServiceNestedDto>? PackageServices { get; set; }
+        }
+
+        private class PackageServiceNestedDto
+        {
+            public ServiceItemDto? Services { get; set; }
         }
 
         private class TourDetailsRpcEnvelope

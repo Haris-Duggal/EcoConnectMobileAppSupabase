@@ -5,6 +5,7 @@
 @inject NavigationManager Navigation
 @inject IFeedService FeedService
 @inject IAuthService AuthService
+@inject IAgencyService AgencyService
 @implements IDisposable
 
 <PageTitle>EcoConnect - Agency Feed</PageTitle>
@@ -392,6 +393,16 @@
 
         _agencyId = AuthService.CurrentUser?.AgencyId ?? "";
         _googleUserId = AuthService.CurrentUser?.GoogleUserId ?? "";
+
+        if (string.IsNullOrEmpty(_agencyId) && !string.IsNullOrEmpty(_googleUserId))
+        {
+            var agency = await AgencyService.GetAgencyProfileAsync(_googleUserId);
+            _agencyId = agency?.AgencyId ?? "";
+            if (!string.IsNullOrEmpty(_agencyId) && AuthService.CurrentUser != null)
+            {
+                AuthService.CurrentUser.AgencyId = _agencyId;
+            }
+        }
         
         await LoadDataAsync();
     }

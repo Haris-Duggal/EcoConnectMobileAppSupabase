@@ -5,6 +5,8 @@
 @inject NavigationManager Navigation
 @inject IAuthService AuthService
 @inject IScheduleService ScheduleService
+@inject IAgencyService AgencyService
+@inject IChatService ChatService
 
 <PageTitle>EcoConnect - Package Schedules</PageTitle>
 
@@ -68,6 +70,15 @@
                                 "@schedule.SpecialNotes"
                             </div>
                         }
+                        @if (!schedule.IsCancelled)
+                        {
+                            <div class="mt-3 pt-2 border-t border-outline-variant/20 flex justify-end">
+                                <button type="button" @onclick="() => OpenGroupChatAsync(schedule.ScheduleId)" class="px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition-transform">
+                                    <span class="material-symbols-outlined text-[16px]">forum</span>
+                                    <span>Group Chat</span>
+                                </button>
+                            </div>
+                        }
                     </div>
                 </div>
             }
@@ -98,6 +109,17 @@
         }
 
         var agencyId = AuthService.CurrentUser?.AgencyId;
+        var googleUserId = AuthService.CurrentUser?.GoogleUserId;
+        if (string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
+        {
+            var agency = await AgencyService.GetAgencyProfileAsync(googleUserId);
+            agencyId = agency?.AgencyId;
+            if (!string.IsNullOrEmpty(agencyId) && AuthService.CurrentUser != null)
+            {
+                AuthService.CurrentUser.AgencyId = agencyId;
+            }
+        }
+
         if (!string.IsNullOrEmpty(agencyId))
         {
             var allSchedules = await ScheduleService.GetAgencySchedulesAsync(agencyId);
@@ -110,5 +132,20 @@
     private void GoBack()
     {
         Navigation.NavigateTo("/agency/packages");
+    }
+
+    private async Task OpenGroupChatAsync(int scheduleId)
+    {
+        var userId = AuthService.CurrentUser?.GoogleUserId;
+        if (!string.IsNullOrEmpty(userId))
+        {
+            var group = await ChatService.GetOrCreateTripGroupAsync(scheduleId, userId);
+            if (group != null && group.ConversationId > 0)
+            {
+                Navigation.NavigateTo($"/chat/{group.ConversationId}");
+                return;
+            }
+        }
+        Navigation.NavigateTo("/messages");
     }
 }
