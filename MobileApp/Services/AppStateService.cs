@@ -1,4 +1,14 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Models.Agency;
+using Models.Booking;
+using Models.Chat;
+using Models.Feed;
+using Models.Package;
+using Models.Tour;
+using Models.Tourist;
 
 namespace MobileApp.Services
 {
@@ -34,6 +44,108 @@ namespace MobileApp.Services
         public event Action? OnCreatePostClicked;
         public event Action? OnUserDataUpdated;
         public event Action? OnFavoritesChanged;
+        public event Func<Task>? OnRefreshRequested;
+
+        // ── Page Data Caches (prevent reload on simple tab navigation) ──
+        public List<StoryModel>? CachedStories { get; set; }
+        public List<PostModel>? CachedTimeline { get; set; }
+        public string? CachedFeedUserId { get; set; }
+
+        public List<TourPackageModel>? CachedTours { get; set; }
+
+        public List<TripConversationModel>? CachedConversations { get; set; }
+        public string? CachedConversationsUserId { get; set; }
+
+        public TouristProfileModel? CachedTouristProfile { get; set; }
+        public string? CachedProfileUserId { get; set; }
+
+        public List<BookingResponseModel>? CachedMyBookings { get; set; }
+        public string? CachedBookingsUserId { get; set; }
+
+        public List<TripWallMediaModel>? CachedTripWallMedia { get; set; }
+
+        public AgencyDashboardStatsModel? CachedAgencyStats { get; set; }
+        public string? CachedAgencyStatsUserId { get; set; }
+
+        public List<PostModel>? CachedAgencyPosts { get; set; }
+        public List<StoryModel>? CachedAgencyStories { get; set; }
+        public string? CachedAgencyFeedAgencyId { get; set; }
+
+        public List<BookingResponseModel>? CachedAgencyBookings { get; set; }
+        public string? CachedAgencyBookingsAgencyId { get; set; }
+
+        public AgencyResponseModel? CachedAgencyProfile { get; set; }
+        public string? CachedAgencyProfileUserId { get; set; }
+
+        public Dictionary<string, List<ScheduleResponseModel>> CachedAgencySchedules { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public async Task TriggerRefreshAsync()
+        {
+            var handlers = OnRefreshRequested;
+            if (handlers == null) return;
+
+            var tasks = handlers
+                .GetInvocationList()
+                .OfType<Func<Task>>()
+                .Select(handler => handler());
+
+            await Task.WhenAll(tasks);
+        }
+
+        public void InvalidateFeedCache()
+        {
+            CachedStories = null;
+            CachedTimeline = null;
+            CachedFeedUserId = null;
+        }
+
+        public void InvalidateToursCache() => CachedTours = null;
+
+        public void InvalidateBookingsCache()
+        {
+            CachedMyBookings = null;
+            CachedBookingsUserId = null;
+            CachedTripWallMedia = null;
+        }
+
+        public void InvalidateChatsCache()
+        {
+            CachedConversations = null;
+            CachedConversationsUserId = null;
+        }
+
+        public void InvalidateProfileCache()
+        {
+            CachedTouristProfile = null;
+            CachedProfileUserId = null;
+        }
+
+        public void InvalidateAgencyCache()
+        {
+            CachedAgencyStats = null;
+            CachedAgencyStatsUserId = null;
+            CachedAgencyPosts = null;
+            CachedAgencyStories = null;
+            CachedAgencyFeedAgencyId = null;
+            CachedAgencyBookings = null;
+            CachedAgencyBookingsAgencyId = null;
+            CachedAgencyProfile = null;
+            CachedAgencyProfileUserId = null;
+            CachedAgencySchedules.Clear();
+        }
+
+        public void ClearAllCaches()
+        {
+            InvalidateFeedCache();
+            InvalidateToursCache();
+            InvalidateBookingsCache();
+            InvalidateChatsCache();
+            InvalidateProfileCache();
+            InvalidateAgencyCache();
+            TouristAvatarUrl = null;
+            AgencyLogoUrl = null;
+            UserDisplayName = null;
+        }
 
         private void EnsureFavoritesLoaded()
         {

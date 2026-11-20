@@ -126,13 +126,9 @@ body {
 
 /* === Links === */
 
-a {
+a, a:hover, a:focus, a:active {
     color: var(--primary);
-    text-decoration: none;
-}
-
-a:hover {
-    text-decoration: underline;
+    text-decoration: none !important;
 }
 
 /* === Focus === */

@@ -1,8 +1,9 @@
 @inject NavigationManager Navigation
+@implements IDisposable
 
-<a href="@Href" class="flex flex-col items-center justify-center @(IsActive ? "text-primary-container bg-secondary-fixed/40" : "text-on-surface-variant/80 hover:text-primary") font-label-sm text-label-sm active:scale-95 transition-transform duration-150 py-1 px-2.5 rounded-full">
+<a href="@Href" style="text-decoration: none;" class="flex flex-col items-center justify-center no-underline hover:no-underline focus:no-underline @(IsActive ? "text-primary-container bg-secondary-fixed/40" : "text-on-surface-variant/80 hover:text-primary") font-label-sm text-label-sm active:scale-95 transition-transform duration-150 py-1 px-2.5 rounded-full">
     <span class="material-symbols-outlined text-2xl select-none" style="@(IsActive ? "font-variation-settings: 'FILL' 1;" : "")">@Icon</span>
-    <span class="mt-0.5 text-[11px] @(IsActive ? "font-bold" : "")">@Label</span>
+    <span class="mt-0.5 text-[11px] no-underline @(IsActive ? "font-bold" : "")">@Label</span>
 </a>
 
 @code {
@@ -10,10 +11,29 @@
     [Parameter] public string Label { get; set; } = "";
     [Parameter] public string Href { get; set; } = "";
 
-    private bool IsActive => Navigation.Uri.EndsWith(Href, StringComparison.OrdinalIgnoreCase);
+    private bool IsActive
+    {
+        get
+        {
+            var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
+            var idx = relative.IndexOfAny(new[] { '?', '#' });
+            var clean = "/" + (idx >= 0 ? relative[..idx] : relative).Trim('/');
+            return clean.Equals(Href, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     protected override void OnInitialized()
     {
-        Navigation.LocationChanged += (s, e) => StateHasChanged();
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
     }
 }

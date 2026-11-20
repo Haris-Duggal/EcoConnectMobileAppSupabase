@@ -21,7 +21,7 @@ else if (_touristProfile == null)
     <div class="flex flex-col items-center justify-center h-full p-8 text-center gap-3">
         <span class="material-symbols-outlined text-error text-4xl">error</span>
         <p class="text-error font-medium">Failed to load profile. Please check your connection.</p>
-        <button @onclick="LoadProfileAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+        <button @onclick="() => LoadProfileAsync(true)" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
             Retry
         </button>
     </div>
@@ -231,7 +231,14 @@ else
     protected override async Task OnInitializedAsync()
     {
         AppState.OnProfileMenuClicked += HandleOpenMenu;
-        await LoadProfileAsync();
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadProfileAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadProfileAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
     }
 
     private void HandleOpenMenu()
@@ -240,24 +247,59 @@ else
         InvokeAsync(StateHasChanged);
     }
 
-    private async Task LoadProfileAsync()
+    private async Task LoadProfileAsync(bool forceRefresh = false)
     {
+        _user = AuthService.CurrentUser;
+        if (_user == null)
+        {
+            _isLoading = false;
+            return;
+        }
+
+        var userId = _user.GoogleUserId;
+        var hasCachedProfile = AppState.CachedTouristProfile != null && string.Equals(AppState.CachedProfileUserId, userId, StringComparison.OrdinalIgnoreCase);
+        var hasCachedBookings = AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, userId, StringComparison.OrdinalIgnoreCase);
+
+        if (!forceRefresh && hasCachedProfile && hasCachedBookings)
+        {
+            _touristProfile = AppState.CachedTouristProfile;
+            _attendedTrips = AppState.CachedMyBookings!.Where(b => b.Status == "Completed").ToList();
+            _isLoading = false;
+            return;
+        }
+
         _isLoading = true;
         try
         {
-            _user = AuthService.CurrentUser;
-            if (_user != null)
+            if (!forceRefresh && hasCachedProfile)
             {
-                _touristProfile = await TouristService.GetProfileAsync(_user.GoogleUserId);
+                _touristProfile = AppState.CachedTouristProfile;
+            }
+            else
+            {
+                _touristProfile = await TouristService.GetProfileAsync(userId);
                 if (_touristProfile != null)
                 {
+                    AppState.CachedTouristProfile = _touristProfile;
+                    AppState.CachedProfileUserId = userId;
                     AppState.SetTouristInfo(_touristProfile.ProfileImageUrl, _touristProfile.FullName);
                 }
-                var allBookings = await BookingService.GetMyBookingsAsync(_user.GoogleUserId);
-                
-                // Only show completed/attended trips
-                _attendedTrips = allBookings.Where(b => b.Status == "Completed").ToList();
             }
+
+            List<BookingResponseModel> allBookings;
+            if (!forceRefresh && hasCachedBookings)
+            {
+                allBookings = AppState.CachedMyBookings!;
+            }
+            else
+            {
+                allBookings = await BookingService.GetMyBookingsAsync(userId);
+                AppState.CachedMyBookings = allBookings;
+                AppState.CachedBookingsUserId = userId;
+            }
+
+            // Only show completed/attended trips
+            _attendedTrips = allBookings.Where(b => b.Status == "Completed").ToList();
         }
         catch (Exception ex)
         {
@@ -291,6 +333,7 @@ else
     private void Logout()
     {
         _isMenuOpen = false;
+        AppState.ClearAllCaches();
         AuthService.Logout();
         Navigation.NavigateTo("/");
     }
@@ -298,5 +341,6 @@ else
     public void Dispose()
     {
         AppState.OnProfileMenuClicked -= HandleOpenMenu;
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

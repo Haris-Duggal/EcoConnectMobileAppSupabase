@@ -7,6 +7,7 @@
 @inject IScheduleService ScheduleService
 @inject IAgencyService AgencyService
 @inject IChatService ChatService
+@implements IDisposable
 
 <PageTitle>EcoConnect - Package Schedules</PageTitle>
 
@@ -110,6 +111,26 @@
             return;
         }
 
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadSchedulesAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadSchedulesAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadSchedulesAsync(bool forceRefresh = false)
+    {
+        if (!forceRefresh && AppState.CachedAgencySchedules.TryGetValue(PackageId, out var cachedList))
+        {
+            _schedules = cachedList;
+            _isLoading = false;
+            return;
+        }
+
+        _isLoading = true;
         var agencyId = AuthService.CurrentUser?.AgencyId;
         var googleUserId = AuthService.CurrentUser?.GoogleUserId;
         if (string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
@@ -126,8 +147,9 @@
         {
             var allSchedules = await ScheduleService.GetAgencySchedulesAsync(agencyId);
             _schedules = allSchedules.Where(s => s.PackageId == PackageId).OrderBy(s => s.StartDate).ToList();
+            AppState.CachedAgencySchedules[PackageId] = _schedules;
         }
-        
+
         _isLoading = false;
     }
 
@@ -149,5 +171,10 @@
             }
         }
         Navigation.NavigateTo("/messages");
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

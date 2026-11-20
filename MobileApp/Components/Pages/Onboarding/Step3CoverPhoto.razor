@@ -4,6 +4,7 @@
 @using IServices
 @inject IAuthService AuthService
 @inject ITouristService TouristService
+@inject MobileApp.Services.AppStateService AppState
 @inject NavigationManager Navigation
 
 <PageTitle>EcoConnect - Cover Photo</PageTitle>
@@ -165,7 +166,12 @@
                 if (user != null)
                 {
                     await using var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
-                    await TouristService.UploadCoverImageAsync(user.GoogleUserId, stream, file.Name, file.ContentType);
+                    var updated = await TouristService.UploadCoverImageAsync(user.GoogleUserId, stream, file.Name, file.ContentType);
+                    if (updated != null)
+                    {
+                        AppState.CachedTouristProfile = updated;
+                        AppState.CachedProfileUserId = user.GoogleUserId;
+                    }
                 }
             }
             

@@ -3,7 +3,9 @@
 @using IServices
 @inject IFeedService FeedService
 @inject IAuthService AuthService
+@inject MobileApp.Services.AppStateService AppState
 @inject HttpClient Http
+@implements IDisposable
 
 <PageTitle>EcoConnect - Home Feed</PageTitle>
 
@@ -21,7 +23,7 @@
         <div class="mx-4 my-6 bg-surface-container-lowest rounded-2xl p-8 border border-error/20 text-center shadow-xs flex flex-col items-center gap-3">
             <span class="material-symbols-outlined text-error text-4xl">cloud_off</span>
             <p class="text-error font-medium text-sm">@LoadErrorMessage</p>
-            <button type="button" @onclick="LoadDataAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+            <button type="button" @onclick="() => LoadDataAsync(true)" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
                 Retry
             </button>
         </div>
@@ -106,18 +108,36 @@
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadDataAsync();
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadDataAsync(forceRefresh: false);
     }
 
-    private async Task LoadDataAsync()
+    private async Task HandlePullRefreshAsync()
     {
+        await LoadDataAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadDataAsync(bool forceRefresh = false)
+    {
+        var user = AuthService.CurrentUser;
+        string userId = user?.GoogleUserId ?? "guest";
+
+        if (!forceRefresh &&
+            AppState.CachedStories != null &&
+            AppState.CachedTimeline != null &&
+            string.Equals(AppState.CachedFeedUserId, userId, StringComparison.Ordinal))
+        {
+            Stories = AppState.CachedStories;
+            Timeline = AppState.CachedTimeline;
+            IsLoading = false;
+            return;
+        }
+
         IsLoading = true;
         LoadErrorMessage = null;
         try
         {
-            var user = AuthService.CurrentUser;
-            string userId = user?.GoogleUserId ?? "guest";
-
             var storiesTask = FeedService.GetActiveStoriesAsync();
             var timelineTask = FeedService.GetTimelineAsync(userId);
 
@@ -125,6 +145,9 @@
 
             Stories = storiesTask.Result;
             Timeline = timelineTask.Result;
+            AppState.CachedStories = Stories;
+            AppState.CachedTimeline = Timeline;
+            AppState.CachedFeedUserId = userId;
         }
         catch (Exception ex)
         {
@@ -135,6 +158,11 @@
         {
             IsLoading = false;
         }
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 
     private List<StoryModel> GetAgencyStories(string agencyId) =>

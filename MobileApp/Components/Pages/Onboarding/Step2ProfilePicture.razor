@@ -167,6 +167,8 @@
                     var updated = await TouristService.UploadProfileImageAsync(user.GoogleUserId, stream, file.Name, file.ContentType);
                     if (updated != null)
                     {
+                        AppState.CachedTouristProfile = updated;
+                        AppState.CachedProfileUserId = user.GoogleUserId;
                         AppState.SetTouristInfo(updated.ProfileImageUrl, updated.FullName);
                     }
                 }

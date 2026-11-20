@@ -10,6 +10,7 @@
 @inject IBookingService BookingService
 @inject IChatService ChatService
 @inject IAgencyService AgencyService
+@implements IDisposable
 
 <PageTitle>EcoConnect - Agency Bookings</PageTitle>
 
@@ -445,6 +446,18 @@
             return;
         }
 
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await InitializeAndLoadAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await InitializeAndLoadAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task InitializeAndLoadAsync(bool forceRefresh)
+    {
         _agencyId = AuthService.CurrentUser?.AgencyId ?? string.Empty;
         var googleUserId = AuthService.CurrentUser?.GoogleUserId;
         if (string.IsNullOrEmpty(_agencyId) && !string.IsNullOrEmpty(googleUserId))
@@ -459,9 +472,19 @@
 
         if (!string.IsNullOrEmpty(_agencyId))
         {
+            if (!forceRefresh &&
+                AppState.CachedAgencyBookings != null &&
+                string.Equals(AppState.CachedAgencyBookingsAgencyId, _agencyId, StringComparison.OrdinalIgnoreCase))
+            {
+                _allBookings = AppState.CachedAgencyBookings;
+                _isLoading = false;
+                return;
+            }
+
+            _isLoading = true;
             await LoadBookingsAsync(_agencyId);
         }
-        
+
         _isLoading = false;
     }
 
@@ -478,6 +501,8 @@
                 .SelectMany(b => b)
                 .OrderByDescending(b => b.CreatedAt)
                 .ToList();
+            AppState.CachedAgencyBookings = _allBookings;
+            AppState.CachedAgencyBookingsAgencyId = agencyId;
         }
         catch (Exception ex)
         {
@@ -519,6 +544,13 @@
                     _selectedBooking.Status = newStatus;
                     _selectedBooking.PaymentStatus = paymentStatus;
                 }
+
+                AppState.InvalidateBookingsCache();
+                AppState.InvalidateChatsCache();
+                AppState.InvalidateToursCache();
+                AppState.CachedAgencyStats = null;
+                AppState.CachedAgencyStatsUserId = null;
+                AppState.CachedAgencySchedules.Clear();
             }
             else
             {
@@ -628,5 +660,10 @@
         if (IsStatusConfirmed(status)) return "bg-emerald-500/15 text-emerald-700";
         if (IsStatusCancelled(status)) return "bg-rose-500/15 text-rose-700";
         return "bg-amber-500/15 text-amber-700";
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

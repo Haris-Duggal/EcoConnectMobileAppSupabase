@@ -28,12 +28,21 @@
                 "tertiary-container": "#483112",
                 "on-primary-fixed": "#022016",
                 "primary-container": "#1e3b2f",
+                "on-primary-container": "#ffffff",
                 "primary": "#07251a",
-                "secondary-fixed": "#ccebc7",
                 "primary-fixed": "#c9ead9",
+                "primary-fixed-dim": "#adcebd",
+                "secondary-fixed": "#ccebc7",
+                "on-secondary-fixed": "#07200b",
+                "on-secondary-fixed-variant": "#334d33",
                 "on-secondary": "#ffffff",
                 "surface-container": "#f1eee6",
+                "surface-container-highest": "#e5e2da",
+                "surface-bright": "#fcf9f1",
+                "surface-dim": "#dcdad2",
                 "error": "#ba1a1a",
+                "error-container": "#ffdad6",
+                "on-error-container": "#93000a",
                 "surface-container-low": "#f6f3eb",
                 "on-error": "#ffffff",
                 "surface-container-lowest": "#ffffff",
@@ -44,6 +53,7 @@
                 "on-secondary-container": "#506b4f",
                 "secondary-container": "#ccebc7",
                 "tertiary": "#301c01",
+                "tertiary-fixed-dim": "#e6c096",
                 "surface-variant": "#e5e2da",
                 "on-surface": "#1c1c17",
                 "on-tertiary": "#ffffff",
@@ -108,6 +118,138 @@
     </div>
 
     <script src="js/imageCropper.js"></script>
+    <script>
+        window.ecoPullToRefresh = {
+            init: function (containerId, indicatorId, dotNetHelper) {
+                const container = document.getElementById(containerId);
+                const indicator = document.getElementById(indicatorId);
+                if (!container || !indicator) return;
+
+                if (container._ecoPtrCleanup) {
+                    container._ecoPtrCleanup();
+                }
+
+                const icon = indicator.querySelector('.ptr-icon');
+                const label = indicator.querySelector('.ptr-label');
+                const threshold = 64;
+                let startY = 0;
+                let startX = 0;
+                let tracking = false;
+                let pulling = false;
+                let pullDistance = 0;
+                let isRefreshing = false;
+
+                function hasBlockingAncestor(target) {
+                    let el = target;
+                    while (el && el !== container) {
+                        const style = window.getComputedStyle(el);
+                        if (style.position === 'fixed') return true;
+                        const overflowY = style.overflowY;
+                        if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 2 && el.scrollTop > 0) {
+                            return true;
+                        }
+                        el = el.parentElement;
+                    }
+                    return false;
+                }
+
+                function setVisual(heightPx, opacity, text, spin) {
+                    indicator.style.height = heightPx + 'px';
+                    indicator.style.opacity = opacity;
+                    if (label) label.textContent = text;
+                    if (icon) {
+                        if (spin) icon.classList.add('animate-spin');
+                        else icon.classList.remove('animate-spin');
+                    }
+                }
+
+                function onTouchStart(e) {
+                    if (isRefreshing || e.touches.length !== 1) return;
+                    if (container.scrollTop > 1 || hasBlockingAncestor(e.target)) {
+                        tracking = false;
+                        return;
+                    }
+                    startY = e.touches[0].clientY;
+                    startX = e.touches[0].clientX;
+                    tracking = true;
+                    pulling = false;
+                    pullDistance = 0;
+                }
+
+                function onTouchMove(e) {
+                    if (!tracking || isRefreshing || e.touches.length !== 1) return;
+                    if (container.scrollTop > 1) {
+                        tracking = false;
+                        if (pulling) setVisual(0, 0, 'Pull to refresh', false);
+                        return;
+                    }
+
+                    const dy = e.touches[0].clientY - startY;
+                    const dx = e.touches[0].clientX - startX;
+
+                    if (!pulling) {
+                        if (dy > 10 && dy > Math.abs(dx) * 1.4) {
+                            pulling = true;
+                        } else if (dy < -5 || Math.abs(dx) > 12) {
+                            tracking = false;
+                            return;
+                        } else {
+                            return;
+                        }
+                    }
+
+                    if (pulling && dy > 0) {
+                        if (e.cancelable) e.preventDefault();
+                        pullDistance = Math.min(dy * 0.45, 92);
+                        const progress = Math.min(pullDistance / threshold, 1);
+                        const text = pullDistance >= threshold ? 'Release to refresh' : 'Pull to refresh';
+                        setVisual(pullDistance, progress, text, false);
+                    }
+                }
+
+                function onTouchEnd() {
+                    if (!tracking) return;
+                    tracking = false;
+                    if (!pulling) return;
+                    pulling = false;
+
+                    if (pullDistance >= threshold && !isRefreshing) {
+                        isRefreshing = true;
+                        setVisual(54, 1, 'Refreshing...', true);
+                        Promise.resolve(dotNetHelper.invokeMethodAsync('OnPullToRefreshTriggered'))
+                            .catch(function (err) { console.error(err); })
+                            .finally(function () {
+                                isRefreshing = false;
+                                pullDistance = 0;
+                                setVisual(0, 0, 'Pull to refresh', false);
+                            });
+                    } else {
+                        pullDistance = 0;
+                        setVisual(0, 0, 'Pull to refresh', false);
+                    }
+                }
+
+                container.addEventListener('touchstart', onTouchStart, { passive: true });
+                container.addEventListener('touchmove', onTouchMove, { passive: false });
+                container.addEventListener('touchend', onTouchEnd, { passive: true });
+                container.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+                container._ecoPtrCleanup = function () {
+                    container.removeEventListener('touchstart', onTouchStart);
+                    container.removeEventListener('touchmove', onTouchMove);
+                    container.removeEventListener('touchend', onTouchEnd);
+                    container.removeEventListener('touchcancel', onTouchEnd);
+                };
+            },
+            dispose: function (containerId) {
+                const container = document.getElementById(containerId);
+                if (container && container._ecoPtrCleanup) {
+                    container._ecoPtrCleanup();
+                    delete container._ecoPtrCleanup;
+                }
+            }
+        };
+    </script>
     <script src="_framework/blazor.webview.js" autostart="false"></script>
 </body>
 

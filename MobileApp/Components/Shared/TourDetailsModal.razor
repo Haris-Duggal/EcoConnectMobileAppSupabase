@@ -57,12 +57,12 @@
                 <img class="w-full h-full object-cover" src="@GetImageUrl(displayedHeroUrl)" alt="@Details.Title">
                 <div class="absolute inset-0 bg-gradient-to-t from-surface via-transparent to-primary/40 opacity-80"></div>
                 <!-- Eco Verified Overlay Pill on Image -->
-                <div class="absolute bottom-6 left-space-md flex items-center gap-1.5 bg-surface/90 backdrop-blur-md py-1 px-3 rounded-full border border-surface-container-lowest shadow-sm">
+                <div class="absolute bottom-6 left-space-md h-8 px-3 rounded-full bg-surface/95 backdrop-blur-md border border-surface-container-lowest shadow-sm flex items-center gap-1.5">
                     <span class="material-symbols-outlined text-secondary text-base" data-weight="fill" style="font-variation-settings: 'FILL' 1;">eco</span>
-                    <span class="font-label-sm text-label-sm text-primary">EcoConnect Certified</span>
+                    <span class="font-label-sm text-label-sm text-primary font-bold leading-none">EcoConnect Certified</span>
                 </div>
                 <!-- Capacity status -->
-                <div class="absolute bottom-6 right-space-md bg-primary-container/85 text-on-primary-container backdrop-blur-md py-1 px-2.5 rounded-full font-label-sm text-label-sm border border-outline-variant/30">
+                <div class="absolute bottom-6 right-space-md h-8 px-3 rounded-full bg-primary-container/95 text-white backdrop-blur-md border border-white/25 shadow-sm flex items-center justify-center font-label-sm text-label-sm font-bold leading-none">
                     @(Details.AvailableSeats <= 0 ? "Fully Booked" : $"{Details.AvailableSeats} {(Details.AvailableSeats == 1 ? "Spot" : "Spots")} Left")
                 </div>
             </div>
@@ -222,14 +222,14 @@
                                 @Details.Itinerary.Count @(Details.Itinerary.Count == 1 ? "Stop" : "Stops")
                             </span>
                         </div>
-                        <div class="relative pl-6 space-y-6">
-                            <div class="absolute top-3 bottom-4 left-[11px] w-[2px] bg-gradient-to-b from-secondary via-outline-variant to-outline-variant/20"></div>
+                        <div class="relative pl-8 space-y-6">
+                            <div class="absolute top-4 bottom-4 left-[11px] w-[2px] z-0 bg-gradient-to-b from-secondary via-outline-variant to-outline-variant/20"></div>
                             
                             @foreach (var stop in Details.Itinerary.OrderBy(x => x.StopOrder))
                             {
                                 <div class="relative">
-                                    <div class="absolute -left-[24px] top-1 w-5 h-5 rounded-full @(stop.IsDestination ? "bg-primary-container text-on-primary-container ring-4 ring-secondary-container/50" : "bg-surface-container-highest text-on-surface-variant") flex items-center justify-center shadow-sm">
-                                        <span class="text-[10px] font-bold">@stop.StopOrder</span>
+                                    <div class="absolute -left-[32px] top-3 w-6 h-6 rounded-full z-10 @(stop.IsDestination ? "bg-primary-container text-white ring-4 ring-secondary-container" : "bg-surface-container-highest text-primary border-2 border-secondary") flex items-center justify-center shadow-sm">
+                                        <span class="text-[11px] font-bold leading-none">@stop.StopOrder</span>
                                     </div>
                                     <div class="bg-surface-container-lowest p-3.5 rounded-2xl border @(stop.IsDestination ? "border-secondary/20" : "border-outline-variant/30") shadow-sm">
                                         <div class="flex items-center justify-between mb-1 gap-2">
@@ -622,6 +622,14 @@
             if (success)
             {
                 Details.AvailableSeats = Math.Max(0, Details.AvailableSeats - _participantCount);
+                if (AppState.CachedTours != null)
+                {
+                    var cachedTour = AppState.CachedTours.FirstOrDefault(t => t.ScheduleId == Details.ScheduleId);
+                    if (cachedTour != null)
+                        cachedTour.SpotsLeft = Details.AvailableSeats;
+                }
+                AppState.InvalidateBookingsCache();
+                AppState.InvalidateAgencyCache();
                 IsBookingSuccess = true;
             }
             else
