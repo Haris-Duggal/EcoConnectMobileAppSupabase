@@ -6,6 +6,9 @@ namespace Models.Tourist
 {
     public class TouristRequestModel
     {
+        [StringLength(100, ErrorMessage = "Full name cannot exceed 100 characters.")]
+        public string? FullName { get; set; }
+
         [Required(ErrorMessage = "Phone number is required.")]
         [RegularExpression(@"^(\+92|0)?3\d{2}-?\d{7}$", ErrorMessage = "Enter a valid mobile number (e.g. 0300-1234567 or 03001234567).")]
         public string PhoneNumber { get; set; } = string.Empty;

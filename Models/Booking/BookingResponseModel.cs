@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 
@@ -18,7 +18,16 @@ namespace Models.Booking
         public string? PackageId { get; set; }
         public string? Title { get; set; }
         public string? CoverImage { get; set; }
-        
+        public int? Days { get; set; }
+        public int? Nights { get; set; }
+        public string? AgencyName { get; set; }
+        public List<string> SelectedAddons { get; set; } = new();
+
+        public string FormattedDuration =>
+            Days.HasValue && Days.Value > 0
+                ? Models.Tour.TourPackageModel.FormatDuration(Days.Value, Nights ?? Math.Max(0, Days.Value - 1))
+                : string.Empty;
+
         public string? FullName { get; set; }
         public string? EmailAddress { get; set; }
         public string? PhoneNumber { get; set; }

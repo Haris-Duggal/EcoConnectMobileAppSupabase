@@ -26,6 +26,16 @@
         </div>
     </div>
 
+    <!-- Search Input -->
+    <div class="relative flex items-center mb-2.5">
+        <span class="material-symbols-outlined absolute left-3.5 text-outline pointer-events-none text-lg">search</span>
+        <input class="w-full h-10 pl-10 pr-4 bg-surface-container-lowest border border-outline-variant/40 rounded-full text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all shadow-xs"
+               placeholder="Search packages by title or city..."
+               type="text"
+               @bind="_searchKeyword"
+               @bind:event="oninput" />
+    </div>
+
     <!-- Status Filters (Active, Draft, Inactive) -->
     <div class="flex items-center gap-1.5 overflow-x-auto pb-1 mb-3 custom-scrollbar text-xs">
         <button type="button" 
@@ -83,7 +93,7 @@
                         <p class="text-sm text-gray-500 mb-3">@package.OriginCityName &rarr; @package.DestinationCityName</p>
                         
                         <div class="grid grid-cols-2 gap-2 text-sm text-gray-700">
-                            <div><span class="text-gray-400">Duration:</span> @package.Days D / @package.Nights N</div>
+                            <div><span class="text-gray-400">Duration:</span> @TourPackageModel.FormatDuration(package.Days, package.Nights)</div>
                             <div><span class="text-gray-400">Stops:</span> @package.Stops</div>
                             <div class="col-span-2"><span class="text-gray-400">Base Price:</span> PKR @package.BasePrice.ToString("N0")</div>
                         </div>
@@ -144,8 +154,8 @@
                             <div class="relative rounded-xl overflow-hidden aspect-[4/3] bg-surface-container-highest border border-outline-variant/30 group cursor-pointer active:scale-95 transition-transform"
                                  @onclick="@(() => OpenFullscreenImage(img.ImageUrl))">
                                 <img src="@img.ImageUrl" alt="Package Photo" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                                <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                    <span class="material-symbols-outlined text-white text-2xl drop-shadow-md">fullscreen</span>
+                                <div class="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/55 text-white flex items-center justify-center shadow-sm">
+                                    <span class="material-symbols-outlined text-base">fullscreen</span>
                                 </div>
                                 @if (img.IsThumbnail)
                                 {
@@ -163,8 +173,8 @@
                         <div class="relative rounded-xl overflow-hidden aspect-[16/9] bg-surface-container-highest border border-outline-variant/30 cursor-pointer active:scale-95 transition-transform group"
                              @onclick="@(() => OpenFullscreenImage(_selectedPackageForPhotos.ThumbnailUrl))">
                             <img src="@_selectedPackageForPhotos.ThumbnailUrl" alt="Cover Photo" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                            <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                <span class="material-symbols-outlined text-white text-2xl drop-shadow-md">fullscreen</span>
+                            <div class="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/55 text-white flex items-center justify-center shadow-sm">
+                                <span class="material-symbols-outlined text-base">fullscreen</span>
                             </div>
                             <span class="absolute top-2 left-2 bg-primary/90 text-on-primary text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm">
                                 Cover Photo
@@ -221,6 +231,7 @@
     private List<PackageResponseModel> _packages = new();
     private bool _isLoading = true;
     private string _statusFilter = "Active";
+    private string _searchKeyword = string.Empty;
 
     private bool IsActive(PackageResponseModel p) => p.IsActive;
     private bool IsDraft(PackageResponseModel p) => !p.IsActive && (string.IsNullOrEmpty(p.ThumbnailUrl) || p.BasePrice <= 0 || p.Stops == 0);
@@ -232,13 +243,24 @@
 
     private IEnumerable<PackageResponseModel> GetFilteredPackages()
     {
-        if (_statusFilter == "Active")
-            return _packages.Where(IsActive);
-        if (_statusFilter == "Draft")
-            return _packages.Where(IsDraft);
-        if (_statusFilter == "Inactive")
-            return _packages.Where(IsInactive);
-        return _packages;
+        IEnumerable<PackageResponseModel> list = _statusFilter switch
+        {
+            "Active" => _packages.Where(IsActive),
+            "Draft" => _packages.Where(IsDraft),
+            "Inactive" => _packages.Where(IsInactive),
+            _ => _packages
+        };
+
+        if (!string.IsNullOrWhiteSpace(_searchKeyword))
+        {
+            var kw = _searchKeyword.Trim();
+            list = list.Where(p =>
+                (!string.IsNullOrEmpty(p.Title) && p.Title.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(p.OriginCityName) && p.OriginCityName.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(p.DestinationCityName) && p.DestinationCityName.Contains(kw, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        return list;
     }
 
     private PackageResponseModel? _selectedPackageForPhotos;

@@ -47,13 +47,40 @@ namespace Services
             return new List<TourPackageModel>();
         }
 
+        private async Task<Dictionary<int, string>> LoadCityLookupAsync()
+        {
+            try
+            {
+                var cities = await _http.GetFromJsonAsync<List<CityLookupDto>>(
+                    "cities?select=cityid,cityname",
+                    _jsonOptions);
+                if (cities != null)
+                {
+                    return cities
+                        .Where(c => c.CityId > 0 && !string.IsNullOrWhiteSpace(c.CityName))
+                        .ToDictionary(c => c.CityId, c => c.CityName!);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error fetching cities lookup: {ex.Message}");
+            }
+            return new Dictionary<int, string>();
+        }
+
         private async Task EnrichToursMetadataAsync(List<TourPackageModel> tours)
         {
             try
             {
                 var scheduleIdsCsv = string.Join(",", tours.Select(t => t.ScheduleId).Distinct());
-                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,maxparticipants,agencies(isverified),bookings(status),packages(packageid,averagerating,totalreviewscount,packageservices(services(servicename)))";
-                var metaRows = await _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(enrichUrl, _jsonOptions);
+                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,maxparticipants,agencies(isverified),bookings(status),packages(packageid,days,nights,origincityid,destinationcityid,averagerating,totalreviewscount,packageservices(services(servicename)))";
+
+                var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(enrichUrl, _jsonOptions);
+                var citiesTask = LoadCityLookupAsync();
+                await Task.WhenAll(metaTask, citiesTask);
+
+                var metaRows = metaTask.Result;
+                var cityLookup = citiesTask.Result;
                 if (metaRows == null)
                     return;
 
@@ -72,6 +99,7 @@ namespace Services
 
                         if (meta.MaxParticipants > 0)
                         {
+                            tour.MaxParticipants = meta.MaxParticipants;
                             tour.SpotsLeft = Math.Max(0, meta.MaxParticipants - activeBookings);
                         }
 
@@ -83,6 +111,15 @@ namespace Services
                         var pkg = meta.Packages;
                         if (pkg != null)
                         {
+                            tour.Days = pkg.Days;
+                            tour.Nights = pkg.Nights;
+
+                            if (pkg.OriginCityId.HasValue && cityLookup.TryGetValue(pkg.OriginCityId.Value, out var originName))
+                                tour.OriginCityName = originName;
+
+                            if (pkg.DestinationCityId.HasValue && cityLookup.TryGetValue(pkg.DestinationCityId.Value, out var destName))
+                                tour.DestinationCityName = destName;
+
                             if (pkg.AverageRating > 0)
                                 tour.Rating = Math.Round((double)pkg.AverageRating, 1);
 
@@ -111,10 +148,17 @@ namespace Services
         {
             try
             {
-                var response = await _http.PostAsJsonAsync(
+                var rpcTask = _http.PostAsJsonAsync(
                     "rpc/sp_api_marketplace_gettourdetails",
                     new { p_schedule_id = scheduleId });
+                var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(
+                    $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,specialnotes,agencies(isverified),packages(packageid,origincityid,destinationcityid,totalreviewscount)",
+                    _jsonOptions);
+                var citiesTask = LoadCityLookupAsync();
 
+                await Task.WhenAll(rpcTask, metaTask, citiesTask);
+
+                var response = rpcTask.Result;
                 if (!response.IsSuccessStatusCode)
                     return null;
 
@@ -123,6 +167,25 @@ namespace Services
                     return null;
 
                 var info = envelope.TourInfo;
+                var extraMeta = metaTask.Result?.FirstOrDefault();
+                var cityLookup = citiesTask.Result;
+
+                var originCity = string.Empty;
+                var destCity = string.Empty;
+                if (extraMeta?.Packages != null)
+                {
+                    if (extraMeta.Packages.OriginCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.OriginCityId.Value, out var o))
+                        originCity = o;
+                    if (extraMeta.Packages.DestinationCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.DestinationCityId.Value, out var d))
+                        destCity = d;
+                }
+
+                var images = envelope.Images ?? new List<TourImageModel>();
+                if (images.Count == 0 && !string.IsNullOrWhiteSpace(info.CoverImage))
+                {
+                    images.Add(new TourImageModel { ImageUrl = info.CoverImage, IsThumbnail = true });
+                }
+
                 return new TourDetailsModel
                 {
                     ScheduleId = info.ScheduleId,
@@ -140,6 +203,11 @@ namespace Services
                     Days = info.Days,
                     Nights = info.Nights,
                     AverageRating = info.AverageRating,
+                    ReviewsCount = extraMeta?.Packages?.TotalReviewsCount ?? 0,
+                    OriginCityName = originCity,
+                    DestinationCityName = destCity,
+                    SpecialNotes = extraMeta?.SpecialNotes,
+                    IsAgencyVerified = extraMeta?.Agencies?.IsVerified ?? true,
                     Itinerary = envelope.Itinerary ?? new List<TourItineraryModel>(),
                     Services = envelope.Services?
                         .Select(s => s.ServiceName)
@@ -147,7 +215,7 @@ namespace Services
                         .Select(s => s!)
                         .ToList() ?? new List<string>(),
                     Addons = envelope.Addons ?? new List<TourAddonModel>(),
-                    Images = envelope.Images ?? new List<TourImageModel>()
+                    Images = images
                 };
             }
             catch (Exception ex)
@@ -157,10 +225,17 @@ namespace Services
             }
         }
 
+        private class CityLookupDto
+        {
+            public int CityId { get; set; }
+            public string? CityName { get; set; }
+        }
+
         private class ScheduleEnrichDto
         {
             public int ScheduleId { get; set; }
             public int MaxParticipants { get; set; }
+            public string? SpecialNotes { get; set; }
             public AgencyVerifiedDto? Agencies { get; set; }
             public List<BookingStatusDto>? Bookings { get; set; }
             public PackageEnrichDto? Packages { get; set; }
@@ -179,6 +254,10 @@ namespace Services
         private class PackageEnrichDto
         {
             public string? PackageId { get; set; }
+            public int Days { get; set; }
+            public int Nights { get; set; }
+            public int? OriginCityId { get; set; }
+            public int? DestinationCityId { get; set; }
             public decimal AverageRating { get; set; }
             public int TotalReviewsCount { get; set; }
             public List<PackageServiceNestedDto>? PackageServices { get; set; }

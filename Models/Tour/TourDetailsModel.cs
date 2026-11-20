@@ -21,23 +21,29 @@ namespace Models.Tour
         public int Days { get; set; }
         public int Nights { get; set; }
         public decimal AverageRating { get; set; }
+        public int ReviewsCount { get; set; }
+        public string OriginCityName { get; set; } = string.Empty;
+        public string DestinationCityName { get; set; } = string.Empty;
+        public string? SpecialNotes { get; set; }
+        public bool IsAgencyVerified { get; set; } = true;
 
         public List<TourItineraryModel> Itinerary { get; set; } = new();
         public List<string> Services { get; set; } = new();
         public List<TourAddonModel> Addons { get; set; } = new();
         public List<TourImageModel> Images { get; set; } = new();
-        
+
+        public string RouteDisplay =>
+            TourPackageModel.FormatRoute(OriginCityName, DestinationCityName, "Northern Areas, Pakistan");
+
         public string Duration
         {
             get
             {
                 if (Days > 0)
-                {
-                    return $"{Days}D / {Nights}N";
-                }
-                var days = (EndDate - StartDate).Days;
-                if (days <= 0) days = 1;
-                return $"{days}D / {Math.Max(1, days - 1)}N";
+                    return TourPackageModel.FormatDuration(Days, Nights);
+
+                var days = Math.Max(1, (EndDate.Date - StartDate.Date).Days);
+                return TourPackageModel.FormatDuration(days, Math.Max(0, days - 1));
             }
         }
     }

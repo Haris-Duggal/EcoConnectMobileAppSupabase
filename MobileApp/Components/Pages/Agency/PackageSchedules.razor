@@ -54,11 +54,13 @@
                     <div class="flex flex-col gap-2">
                         <div class="flex items-center gap-2 text-primary font-bold">
                             <span class="material-symbols-outlined">calendar_today</span>
-                            @schedule.StartDate.ToString("MMM dd, yyyy") at @DateTime.Today.Add(schedule.StartTime).ToString("hh:mm tt")
+                            <span>
+                                @schedule.StartDate.ToString("MMM dd, yyyy") at @DateTime.Today.Add(schedule.StartTime).ToString("hh:mm tt")
+                            </span>
                         </div>
                         <div class="flex items-center gap-2 text-on-surface-variant text-sm">
                             <span class="material-symbols-outlined text-[16px]">group</span>
-                            Capacity: @schedule.MaxParticipants pax
+                            <span>@schedule.AvailableSeats of @schedule.MaxParticipants seats left (@schedule.BookedSeats booked)</span>
                         </div>
                         <div class="flex items-center gap-2 text-on-surface-variant text-sm">
                             <span class="material-symbols-outlined text-[16px]">payments</span>

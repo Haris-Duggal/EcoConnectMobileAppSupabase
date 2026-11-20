@@ -30,26 +30,46 @@ namespace Services
             _r2Storage = r2Storage;
         }
 
+        private const string BookingSelectQuery =
+            "*,bookingaddons(price,packageaddons(addons(addonname))),googleusers(fullname,emailaddress,tourists(phonenumber)),packageschedules(scheduleid,packageid,agencyid,startdate,starttime,completedat,agencies(agencyname),packages(title,days,nights,packageimages(imageurl,isthumbnail)))";
+
         public async Task<bool> CreateBookingAsync(BookingRequestModel request)
         {
             var user = _authService.CurrentUser;
             if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
                 return false;
 
+            var seatCount = Math.Max(1, request.ParticipantCount);
             var addonIdsCsv = (request.AddonIds != null && request.AddonIds.Count > 0)
                 ? string.Join(",", request.AddonIds)
                 : null;
 
-            var payload = new
-            {
-                p_google_user_id = user.GoogleUserId,
-                p_schedule_id = request.ScheduleId,
-                p_total_amount = request.TotalAmount,
-                p_addon_ids = addonIdsCsv
-            };
+            decimal perAdditionalSeatAmount = seatCount == 1
+                ? request.TotalAmount
+                : (request.BasePricePerPerson > 0 && request.TotalAmount >= request.BasePricePerPerson * (seatCount - 1)
+                    ? request.BasePricePerPerson
+                    : Math.Round(request.TotalAmount / seatCount, 2));
 
-            var response = await _http.PostAsJsonAsync("rpc/sp_api_tourist_createbooking", payload);
-            return response.IsSuccessStatusCode;
+            decimal firstSeatAmount = seatCount == 1
+                ? request.TotalAmount
+                : request.TotalAmount - (perAdditionalSeatAmount * (seatCount - 1));
+
+            for (int i = 0; i < seatCount; i++)
+            {
+                var payload = new
+                {
+                    p_google_user_id = user.GoogleUserId,
+                    p_schedule_id = request.ScheduleId,
+                    p_total_amount = i == 0 ? firstSeatAmount : perAdditionalSeatAmount,
+                    p_addon_ids = i == 0 ? addonIdsCsv : null
+                };
+
+                var response = await _http.PostAsJsonAsync("rpc/sp_api_tourist_createbooking", payload);
+                if (!response.IsSuccessStatusCode)
+                    return false;
+            }
+
+            return true;
         }
 
         public async Task<List<BookingResponseModel>> GetMyBookingsAsync(string googleUserId)
@@ -59,7 +79,7 @@ namespace Services
 
             try
             {
-                var url = $"bookings?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select=*,googleusers(fullname,emailaddress,tourists(phonenumber)),packageschedules(scheduleid,packageid,agencyid,startdate,starttime,completedat,packages(title,days,packageimages(imageurl,isthumbnail)))&order=createdat.desc";
+                var url = $"bookings?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select={BookingSelectQuery}&order=createdat.desc";
                 var rows = await _http.GetFromJsonAsync<List<BookingJoinedRow>>(url, _jsonOptions) ?? new List<BookingJoinedRow>();
                 return rows.Select(MapBookingRow).ToList();
             }
@@ -74,7 +94,7 @@ namespace Services
         {
             try
             {
-                var url = $"bookings?scheduleid=eq.{scheduleId}&select=*,googleusers(fullname,emailaddress,tourists(phonenumber)),packageschedules(scheduleid,packageid,agencyid,startdate,starttime,completedat,packages(title,days,packageimages(imageurl,isthumbnail)))&order=createdat.desc";
+                var url = $"bookings?scheduleid=eq.{scheduleId}&select={BookingSelectQuery}&order=createdat.desc";
                 var rows = await _http.GetFromJsonAsync<List<BookingJoinedRow>>(url, _jsonOptions) ?? new List<BookingJoinedRow>();
 
                 return rows
@@ -87,6 +107,33 @@ namespace Services
                 Console.WriteLine($"Error fetching agency schedule bookings: {ex.Message}");
                 return new List<BookingResponseModel>();
             }
+        }
+
+        public async Task<bool> CancelMyBookingAsync(long bookingId, string googleUserId)
+        {
+            if (bookingId <= 0 || string.IsNullOrWhiteSpace(googleUserId))
+                return false;
+
+            try
+            {
+                var req = new HttpRequestMessage(
+                    HttpMethod.Patch,
+                    $"bookings?bookingid=eq.{bookingId}&googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
+                {
+                    Content = JsonContent.Create(new { status = "Cancelled", paymentstatus = "Cancelled" })
+                };
+                var res = await _http.SendAsync(req);
+                if (res.IsSuccessStatusCode)
+                {
+                    await SyncBookingConversationMembershipAsync(bookingId, "Cancelled");
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error cancelling booking {bookingId}: {ex.Message}");
+            }
+            return false;
         }
 
         public async Task<bool> UpdateBookingStatusAsync(string agencyId, long bookingId, string status, string? paymentStatus = null)
@@ -307,6 +354,13 @@ namespace Services
                 }
             }
 
+            var selectedAddons = r.BookingAddons?
+                .Where(ba => !string.IsNullOrWhiteSpace(ba.PackageAddons?.Addons?.AddonName))
+                .Select(ba => ba.Price > 0
+                    ? $"{ba.PackageAddons!.Addons!.AddonName} (+PKR {ba.Price:N0})"
+                    : ba.PackageAddons!.Addons!.AddonName!)
+                .ToList() ?? new List<string>();
+
             return new BookingResponseModel
             {
                 BookingId = r.BookingId,
@@ -320,6 +374,10 @@ namespace Services
                 PackageId = sched?.PackageId,
                 Title = pkg?.Title,
                 CoverImage = coverImg,
+                Days = pkg?.Days,
+                Nights = pkg?.Nights,
+                AgencyName = sched?.Agencies?.AgencyName,
+                SelectedAddons = selectedAddons,
                 FullName = r.GoogleUsers?.FullName,
                 EmailAddress = r.GoogleUsers?.EmailAddress,
                 PhoneNumber = phone
@@ -335,8 +393,25 @@ namespace Services
             public string? Status { get; set; }
             public string? PaymentStatus { get; set; }
             public DateTime CreatedAt { get; set; }
+            public List<BookingAddonRowDto>? BookingAddons { get; set; }
             public BookingUserDto? GoogleUsers { get; set; }
             public BookingScheduleDto? PackageSchedules { get; set; }
+        }
+
+        private class BookingAddonRowDto
+        {
+            public decimal Price { get; set; }
+            public BookingPackageAddonDto? PackageAddons { get; set; }
+        }
+
+        private class BookingPackageAddonDto
+        {
+            public BookingAddonNameDto? Addons { get; set; }
+        }
+
+        private class BookingAddonNameDto
+        {
+            public string? AddonName { get; set; }
         }
 
         private class BookingUserDto
@@ -366,12 +441,14 @@ namespace Services
         private class BookingAgencyDto
         {
             public string? GoogleUserId { get; set; }
+            public string? AgencyName { get; set; }
         }
 
         private class BookingPackageDto
         {
             public string? Title { get; set; }
             public int Days { get; set; }
+            public int Nights { get; set; }
             public List<BookingImageDto>? PackageImages { get; set; }
         }
 

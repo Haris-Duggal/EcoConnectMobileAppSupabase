@@ -28,31 +28,107 @@
     else
     {
         <div class="grid grid-cols-2 gap-space-sm mb-space-xl">
-            <div class="bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant">
-                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider">Total Packages</div>
+            <button type="button" @onclick='() => Navigation.NavigateTo("/agency/packages")' class="text-left bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant active:scale-[0.98] transition-transform">
+                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider flex items-center justify-between">
+                    <span>Total Packages</span>
+                    <span class="material-symbols-outlined text-[15px] text-secondary">chevron_right</span>
+                </div>
                 <div class="text-headline-lg font-headline-lg font-bold text-primary">@_stats.TotalPackages</div>
-            </div>
-            <div class="bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant">
-                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider">Active Packages</div>
+            </button>
+            <button type="button" @onclick='() => Navigation.NavigateTo("/agency/packages")' class="text-left bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant active:scale-[0.98] transition-transform">
+                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider flex items-center justify-between">
+                    <span>Active Packages</span>
+                    <span class="material-symbols-outlined text-[15px] text-secondary">chevron_right</span>
+                </div>
                 <div class="text-headline-lg font-headline-lg font-bold text-primary">@_stats.ActivePackages</div>
-            </div>
-            <div class="bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant">
-                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider">Avg Price</div>
+            </button>
+            <button type="button" @onclick='() => Navigation.NavigateTo("/agency/bookings")' class="text-left bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant active:scale-[0.98] transition-transform">
+                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider flex items-center justify-between">
+                    <span>Avg Price</span>
+                    <span class="material-symbols-outlined text-[15px] text-secondary">chevron_right</span>
+                </div>
                 <div class="text-headline-lg font-headline-lg font-bold text-primary">@($"PKR {(_stats.AvgPrice >= 1000 ? (_stats.AvgPrice / 1000).ToString("0.#") + "k" : _stats.AvgPrice.ToString("0"))}")</div>
-            </div>
-            <div class="bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant">
-                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider">New Bookings</div>
+            </button>
+            <button type="button" @onclick='() => Navigation.NavigateTo("/agency/bookings")' class="text-left bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant active:scale-[0.98] transition-transform">
+                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider flex items-center justify-between">
+                    <span>New Bookings</span>
+                    <span class="material-symbols-outlined text-[15px] text-secondary">chevron_right</span>
+                </div>
                 <div class="text-headline-lg font-headline-lg font-bold text-primary">@_stats.NewBookings</div>
-            </div>
-            <div class="bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant">
-                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider">Pending Media</div>
+            </button>
+            <button type="button" @onclick='() => Navigation.NavigateTo("/agency/packages")' class="text-left bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant active:scale-[0.98] transition-transform">
+                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider flex items-center justify-between">
+                    <span>Pending Media</span>
+                    <span class="material-symbols-outlined text-[15px] text-secondary">chevron_right</span>
+                </div>
                 <div class="text-headline-lg font-headline-lg font-bold text-primary">@_stats.PendingMedia</div>
-            </div>
-            <div class="bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant">
-                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider">Total Revenue</div>
+            </button>
+            <button type="button" @onclick='() => Navigation.NavigateTo("/agency/bookings")' class="text-left bg-surface-container p-space-md rounded-2xl shadow-sm border border-surface-variant active:scale-[0.98] transition-transform">
+                <div class="text-primary/70 text-label-sm font-label-sm mb-1 uppercase tracking-wider flex items-center justify-between">
+                    <span>Total Revenue</span>
+                    <span class="material-symbols-outlined text-[15px] text-secondary">chevron_right</span>
+                </div>
                 <div class="text-headline-lg font-headline-lg font-bold text-primary">@($"PKR {(_stats.TotalRevenue >= 1000 ? (_stats.TotalRevenue / 1000).ToString("0.#") + "k" : _stats.TotalRevenue.ToString("0"))}")</div>
-            </div>
+            </button>
         </div>
+
+        <!-- Quick Actions -->
+        <section class="space-y-3">
+            <h2 class="text-headline-sm font-headline-sm text-primary font-bold">Quick Actions</h2>
+            <div class="grid grid-cols-1 gap-2.5">
+                <button type="button" @onclick='() => Navigation.NavigateTo("/agency/bookings")' class="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-xs flex items-center justify-between active:scale-[0.99] transition-transform">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center">
+                            <span class="material-symbols-outlined">pending_actions</span>
+                        </div>
+                        <div class="text-left">
+                            <div class="text-sm font-bold text-primary">Review Pending Bookings</div>
+                            <div class="text-xs text-on-surface-variant">@_stats.NewBookings awaiting confirmation</div>
+                        </div>
+                    </div>
+                    <span class="material-symbols-outlined text-outline">chevron_right</span>
+                </button>
+
+                <button type="button" @onclick='() => Navigation.NavigateTo("/messages")' class="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-xs flex items-center justify-between active:scale-[0.99] transition-transform">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-secondary-container text-on-secondary-container flex items-center justify-center">
+                            <span class="material-symbols-outlined">forum</span>
+                        </div>
+                        <div class="text-left">
+                            <div class="text-sm font-bold text-primary">Expedition Group Chats</div>
+                            <div class="text-xs text-on-surface-variant">Message confirmed travelers or archive past chats</div>
+                        </div>
+                    </div>
+                    <span class="material-symbols-outlined text-outline">chevron_right</span>
+                </button>
+
+                <button type="button" @onclick='() => Navigation.NavigateTo("/agency/posts")' class="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-xs flex items-center justify-between active:scale-[0.99] transition-transform">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                            <span class="material-symbols-outlined">add_photo_alternate</span>
+                        </div>
+                        <div class="text-left">
+                            <div class="text-sm font-bold text-primary">Posts &amp; Stories</div>
+                            <div class="text-xs text-on-surface-variant">Share updates with EcoConnect travelers</div>
+                        </div>
+                    </div>
+                    <span class="material-symbols-outlined text-outline">chevron_right</span>
+                </button>
+
+                <button type="button" @onclick='() => Navigation.NavigateTo("/agency/packages")' class="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-xs flex items-center justify-between active:scale-[0.99] transition-transform">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-surface-container-high text-primary flex items-center justify-center">
+                            <span class="material-symbols-outlined">inventory_2</span>
+                        </div>
+                        <div class="text-left">
+                            <div class="text-sm font-bold text-primary">Manage Packages &amp; Schedules</div>
+                            <div class="text-xs text-on-surface-variant">View schedules, seat availability, and photos</div>
+                        </div>
+                    </div>
+                    <span class="material-symbols-outlined text-outline">chevron_right</span>
+                </button>
+            </div>
+        </section>
 
 
     }

@@ -6,10 +6,16 @@
         <img class="w-full h-full object-cover" src="@GetImageUrl(Package.CoverImage)">
         <div class="absolute top-3 left-3 bg-surface/90 backdrop-blur-md px-2.5 py-1 rounded-full border border-surface-container-high text-primary flex items-center gap-1 shadow-sm">
             <span class="material-symbols-outlined text-[14px] text-tertiary-container">grade</span>
-            <span class="text-label-sm font-label-sm font-bold">★ @Package.Rating (@Package.ReviewsCount)</span>
+            <span class="text-label-sm font-label-sm font-bold">@Package.Rating.ToString("0.0") (@Package.ReviewsCount)</span>
         </div>
-        <button aria-label="Save to favorites" class="absolute top-3 right-3 w-9 h-9 rounded-full bg-surface/85 backdrop-blur-md flex items-center justify-center text-primary hover:text-error border border-white/60 shadow-sm active:scale-90 transition-transform">
-            <span class="material-symbols-outlined text-[18px]">favorite</span>
+        <button type="button"
+                aria-label="Save to favorites"
+                @onclick="HandleFavoriteClick"
+                @onclick:stopPropagation="true"
+                class="absolute top-3 right-3 w-9 h-9 rounded-full bg-surface/85 backdrop-blur-md flex items-center justify-center @(IsFavorite ? "text-error" : "text-primary hover:text-error") border border-white/60 shadow-sm active:scale-90 transition-transform">
+            <span class="material-symbols-outlined text-[18px]" style="@(IsFavorite ? "font-variation-settings: 'FILL' 1;" : "")">
+                @(IsFavorite ? "favorite" : "favorite_border")
+            </span>
         </button>
         <div class="absolute bottom-3 left-3 flex items-center gap-2 bg-surface-bright/90 backdrop-blur-md rounded-full px-2.5 py-1 border border-primary/10">
             <div class="w-5 h-5 rounded-full bg-primary-container text-surface flex items-center justify-center text-[10px] font-bold">@Package.GuideInitials</div>
@@ -22,29 +28,51 @@
     </div>
     <div class="p-space-md flex flex-col gap-space-xs">
         <div class="flex items-start justify-between gap-space-xs">
-            <h4 class="text-headline-sm font-headline-sm text-primary font-bold leading-tight">@Package.Title</h4>
-            <div class="text-right whitespace-nowrap">
+            <div class="min-w-0">
+                <h4 class="text-headline-sm font-headline-sm text-primary font-bold leading-tight">@Package.Title</h4>
+                @if (!string.IsNullOrWhiteSpace(Package.RouteDisplay))
+                {
+                    <p class="text-label-sm text-secondary font-medium flex items-center gap-1 mt-0.5 truncate">
+                        <span class="material-symbols-outlined text-[14px]">location_on</span>
+                        <span class="truncate">@Package.RouteDisplay</span>
+                    </p>
+                }
+            </div>
+            <div class="text-right whitespace-nowrap shrink-0">
                 <span class="text-headline-sm font-headline-sm text-primary font-bold">PKR @Package.Price.ToString("N0")</span>
-                <span class="text-label-sm font-label-sm text-on-surface-variant block">/ person</span>
+                <span class="text-label-sm font-label-sm text-on-surface-variant block">per person</span>
             </div>
         </div>
         <!-- Tags -->
         <div class="flex flex-wrap items-center gap-1.5 mt-1">
+            <span class="px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-label-sm font-label-sm border border-primary/5 flex items-center gap-1">
+                <span class="material-symbols-outlined text-[13px]">calendar_month</span> @Package.DateRangeDisplay
+            </span>
             <span class="px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-label-sm font-label-sm border border-primary/5 flex items-center gap-1">
                 <span class="material-symbols-outlined text-[13px]">schedule</span> @Package.Duration
             </span>
             <span class="px-2.5 py-1 rounded-full @GetDifficultyBgClass() text-label-sm font-label-sm font-medium border @GetDifficultyBorderClass()">
                 @Package.Difficulty
             </span>
-            <span class="px-2.5 py-1 rounded-full bg-secondary-container/60 text-on-secondary-fixed-variant text-label-sm font-label-sm font-semibold flex items-center gap-1">
-                <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span> @Package.SpotsLeft spots left
-            </span>
+            @if (Package.SpotsLeft <= 0)
+            {
+                <span class="px-2.5 py-1 rounded-full bg-error/10 text-error text-label-sm font-label-sm font-semibold border border-error/20">
+                    Fully Booked
+                </span>
+            }
+            else
+            {
+                <span class="px-2.5 py-1 rounded-full bg-secondary-container/60 text-on-secondary-fixed-variant text-label-sm font-label-sm font-semibold flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span> @Package.SpotsLeft @(Package.SpotsLeft == 1 ? "spot" : "spots") left
+                </span>
+            }
         </div>
-        <div class="pt-space-xs mt-1 border-t border-primary/10 flex items-center justify-between">
-            <span class="text-label-sm font-label-sm text-secondary flex items-center gap-1">
-                <span class="material-symbols-outlined text-[15px]">@Package.IncludedFeatureIcon</span> @Package.IncludedFeature
+        <div class="pt-space-xs mt-1 border-t border-primary/10 flex items-center justify-between gap-2">
+            <span class="text-label-sm font-label-sm text-secondary flex items-center gap-1 truncate">
+                <span class="material-symbols-outlined text-[15px] shrink-0">@Package.IncludedFeatureIcon</span>
+                <span class="truncate">@Package.IncludedFeature</span>
             </span>
-            <button @onclick="HandleClick" class="h-11 px-space-lg rounded-full bg-primary text-on-primary text-label-md font-label-md font-bold hover:bg-primary/90 active:scale-[0.98] transition-all shadow-sm flex items-center gap-1">
+            <button type="button" @onclick="HandleClick" class="h-11 px-space-lg rounded-full bg-primary text-on-primary text-label-md font-label-md font-bold hover:bg-primary/90 active:scale-[0.98] transition-all shadow-sm flex items-center gap-1 shrink-0">
                 <span>View Details</span>
                 <span class="material-symbols-outlined text-[16px]">arrow_forward</span>
             </button>
@@ -54,13 +82,23 @@
 
 @code {
     [Parameter] public TourPackageModel Package { get; set; } = new();
+    [Parameter] public bool IsFavorite { get; set; }
     [Parameter] public EventCallback<TourPackageModel> OnClick { get; set; }
+    [Parameter] public EventCallback<TourPackageModel> OnToggleFavorite { get; set; }
 
     private async Task HandleClick()
     {
         if (OnClick.HasDelegate)
         {
             await OnClick.InvokeAsync(Package);
+        }
+    }
+
+    private async Task HandleFavoriteClick()
+    {
+        if (OnToggleFavorite.HasDelegate)
+        {
+            await OnToggleFavorite.InvokeAsync(Package);
         }
     }
 

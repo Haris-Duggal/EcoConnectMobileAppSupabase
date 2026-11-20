@@ -9,10 +9,25 @@
 <PageTitle>EcoConnect - Cover Photo</PageTitle>
 
 <div class="min-h-screen bg-surface flex flex-col pt-14 pb-10 px-screen-edge-mobile custom-scrollbar overflow-y-auto">
+    <!-- Top Back Bar -->
+    <div class="flex items-center justify-between mb-4">
+        <button type="button" @onclick='() => Navigation.NavigateTo("/onboarding/step2")' class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1 active:scale-95">
+            <span class="material-symbols-outlined text-sm">arrow_back</span>
+            <span>Back</span>
+        </button>
+        @if (_hasExistingProfile)
+        {
+            <button type="button" @onclick='() => Navigation.NavigateTo("/profile")' class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1 active:scale-95">
+                <span class="material-symbols-outlined text-sm">close</span>
+                <span>Return to Profile</span>
+            </button>
+        }
+    </div>
+
     <!-- Header -->
     <div class="mb-8 text-center">
         <p class="text-body-sm text-on-surface-variant mb-2">Step 3 of 3</p>
-        <h1 class="text-headline-sm font-headline-sm font-bold text-primary mb-2">Add a Cover Photo</h1>
+        <h1 class="text-headline-sm font-headline-sm font-bold text-primary mb-2">@(_hasExistingProfile ? "Update Cover Photo" : "Add a Cover Photo")</h1>
         <p class="text-body-md text-on-surface-variant">Personalize your profile backdrop.</p>
         
         <!-- Progress Bar -->
@@ -23,7 +38,7 @@
 
     <!-- Image Selection Area -->
     <div class="flex-1 flex flex-col items-center justify-center py-8">
-        <div class="relative w-full h-48 rounded-2xl bg-surface-container-high border-4 border-surface shadow-lg flex items-center justify-center mb-6 overflow-hidden group">
+        <div class="relative w-full h-48 rounded-2xl bg-surface-container-high border-4 border-surface shadow-lg flex items-center justify-center mb-6 overflow-hidden">
             @if (!string.IsNullOrEmpty(_selectedImageUrl))
             {
                 <img src="@_selectedImageUrl" class="w-full h-full object-cover" />
@@ -37,14 +52,14 @@
             }
             
             <InputFile id="coverImageInput" OnChange="HandleFileSelected" accept="image/*" class="hidden" />
-            <label for="coverImageInput" class="absolute inset-0 bg-black/40 flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-white cursor-pointer">
-                <span class="material-symbols-outlined text-3xl mb-1">add_photo_alternate</span>
-                <span class="text-label-sm font-label-sm">Choose Cover</span>
+            <label for="coverImageInput" aria-label="Choose cover photo" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/70 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md cursor-pointer active:scale-95 transition-transform">
+                <span class="material-symbols-outlined text-base">add_photo_alternate</span>
+                <span>Change Cover</span>
             </label>
         </div>
         
         <label for="coverImageInput" class="px-6 py-2.5 rounded-full bg-surface-variant text-on-surface-variant text-label-md font-label-md font-medium hover:bg-surface-container-high transition-colors cursor-pointer inline-block text-center">
-            Select Cover Photo
+            @(!string.IsNullOrEmpty(_selectedImageUrl) ? "Change Cover Photo" : "Select Cover Photo")
         </label>
         
         @if (!string.IsNullOrEmpty(_errorMessage))
@@ -66,7 +81,7 @@
             }
             else
             {
-                <span>Finish</span>
+                <span>@(_hasExistingProfile ? "Done & View Profile" : "Finish")</span>
                 <span class="material-symbols-outlined ml-2">done</span>
             }
         </button>
@@ -80,14 +95,34 @@
 @code {
     private string? _selectedImageUrl;
     private bool _isLoading;
+    private bool _hasExistingProfile;
     private string? _errorMessage;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         if (!AuthService.IsLoggedIn)
         {
             Navigation.NavigateTo("/");
+            return;
         }
+
+        try
+        {
+            var user = AuthService.CurrentUser;
+            if (user != null && !string.IsNullOrEmpty(user.GoogleUserId))
+            {
+                var existing = await TouristService.GetProfileAsync(user.GoogleUserId);
+                if (existing != null)
+                {
+                    _hasExistingProfile = true;
+                    if (!string.IsNullOrWhiteSpace(existing.CoverUrl))
+                    {
+                        _selectedImageUrl = existing.CoverUrl;
+                    }
+                }
+            }
+        }
+        catch { }
     }
 
     private IBrowserFile? _selectedFile;
@@ -103,7 +138,7 @@
 
     private async Task HandleContinue()
     {
-        if (_selectedFile == null)
+        if (_selectedFile == null && string.IsNullOrEmpty(_selectedImageUrl))
         {
             _errorMessage = "Please select an image or click Skip.";
             return;
@@ -134,7 +169,7 @@
                 }
             }
             
-            Navigation.NavigateTo("/home");
+            Navigation.NavigateTo(_hasExistingProfile ? "/profile" : "/home");
         }
         catch (Exception ex)
         {
