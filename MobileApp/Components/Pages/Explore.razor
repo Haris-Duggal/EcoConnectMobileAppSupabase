@@ -3,23 +3,147 @@
 @using Models
 @using IServices
 @inject ITourService TourService
+@inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
+@implements IDisposable
 
-<PageTitle>EcoConnect - Explore</PageTitle>
+<PageTitle>EcoConnect - Marketplace</PageTitle>
 
 <!-- Main Content Container -->
 <div class="py-4 pb-6 flex flex-col gap-space-md">
     <!-- Search Bar -->
-    <section class="mt-space-sm shrink-0 px-screen-edge-mobile">
+    <section class="mt-space-sm shrink-0 px-screen-edge-mobile space-y-2.5">
         <div class="relative flex items-center w-full">
             <div class="absolute left-4 flex items-center pointer-events-none text-secondary">
                 <span class="material-symbols-outlined text-[20px]">search</span>
             </div>
-            <input class="w-full h-[52px] pl-11 pr-4 bg-surface-container-lowest text-on-surface placeholder:text-outline border-[1.5px] border-primary/15 rounded-[14px] text-body-sm font-body-sm focus:outline-none focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 transition-all shadow-sm" 
-                   placeholder="Search mountain treks, lakes, certified eco-guides..." 
-                   type="search"
+            <input class="w-full h-[52px] pl-11 pr-11 bg-surface-container-lowest text-on-surface placeholder:text-outline border-[1.5px] border-primary/15 rounded-[14px] text-body-sm font-body-sm focus:outline-none focus:border-primary-container focus:ring-2 focus:ring-primary-container/20 transition-all shadow-sm" 
+                   placeholder="Search destinations, tours, agencies, features..." 
+                   type="text"
                    @bind="SearchQuery"
                    @bind:event="oninput">
+            @if (!string.IsNullOrWhiteSpace(SearchQuery))
+            {
+                <button type="button"
+                        aria-label="Clear search"
+                        @onclick="() => SearchQuery = string.Empty"
+                        class="absolute right-3 w-7 h-7 rounded-full bg-surface-container flex items-center justify-center text-on-surface-variant hover:text-primary active:scale-90 transition-all">
+                    <span class="material-symbols-outlined text-[16px]">close</span>
+                </button>
+            }
         </div>
+
+        <!-- Quick Filter & Sort Strip -->
+        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
+            <button type="button"
+                    @onclick="() => _showFiltersPanel = !_showFiltersPanel"
+                    class="shrink-0 h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition-all @(_showFiltersPanel || ActiveFilterCount > 0 ? "bg-primary text-on-primary border-primary shadow-xs" : "bg-surface-container-lowest text-primary border-primary/20")">
+                <span class="material-symbols-outlined text-[16px]">tune</span>
+                <span>Filters</span>
+                @if (ActiveFilterCount > 0)
+                {
+                    <span class="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-bold">@ActiveFilterCount</span>
+                }
+            </button>
+
+            <div class="shrink-0 relative">
+                <select @bind="_sortBy"
+                        aria-label="Sort tours"
+                        class="h-9 pl-3 pr-7 rounded-full text-xs font-semibold bg-surface-container-lowest text-primary border border-primary/20 outline-none focus:border-primary">
+                    <option value="recommended">Sort: Recommended</option>
+                    <option value="price_asc">Price: Low to High</option>
+                    <option value="price_desc">Price: High to Low</option>
+                    <option value="date_asc">Soonest Departure</option>
+                    <option value="rating_desc">Top Rated</option>
+                </select>
+            </div>
+
+            <button type="button"
+                    @onclick="() => _onlyAvailable = !_onlyAvailable"
+                    class="shrink-0 h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1 border transition-all @(_onlyAvailable ? "bg-secondary text-on-secondary border-secondary shadow-xs" : "bg-surface-container-lowest text-on-surface-variant border-outline-variant/40")">
+                <span class="material-symbols-outlined text-[15px]">event_available</span>
+                <span>Spots Available</span>
+            </button>
+
+            <button type="button"
+                    @onclick="() => _onlySaved = !_onlySaved"
+                    class="shrink-0 h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1 border transition-all @(_onlySaved ? "bg-error/90 text-white border-error shadow-xs" : "bg-surface-container-lowest text-on-surface-variant border-outline-variant/40")">
+                <span class="material-symbols-outlined text-[15px]" style="@(_onlySaved ? "font-variation-settings: 'FILL' 1;" : "")">favorite</span>
+                <span>Saved (@SavedVisibleCount)</span>
+            </button>
+        </div>
+
+        <!-- Expandable Filter Controls Panel -->
+        @if (_showFiltersPanel)
+        {
+            <div class="p-3.5 rounded-2xl bg-surface-container-lowest border border-primary/15 shadow-sm grid grid-cols-2 gap-2.5 animate-fade-in">
+                <div class="flex flex-col gap-1">
+                    <label class="text-[11px] font-bold text-primary/80 uppercase tracking-wide">Destination City</label>
+                    <select @bind="_selectedDestination" class="h-10 px-2.5 rounded-xl bg-surface-container text-xs font-medium text-on-surface border border-outline-variant/30 outline-none focus:border-primary">
+                        <option value="">All Destinations</option>
+                        @foreach (var city in AvailableDestinations)
+                        {
+                            <option value="@city">@city</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                    <label class="text-[11px] font-bold text-primary/80 uppercase tracking-wide">Budget (Per Person)</label>
+                    <select @bind="_priceRange" class="h-10 px-2.5 rounded-xl bg-surface-container text-xs font-medium text-on-surface border border-outline-variant/30 outline-none focus:border-primary">
+                        <option value="">Any Budget</option>
+                        <option value="under15k">Under PKR 15,000</option>
+                        <option value="15k-30k">PKR 15,000 – 30,000</option>
+                        <option value="over30k">Over PKR 30,000</option>
+                    </select>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                    <label class="text-[11px] font-bold text-primary/80 uppercase tracking-wide">Trip Duration</label>
+                    <select @bind="_durationFilter" class="h-10 px-2.5 rounded-xl bg-surface-container text-xs font-medium text-on-surface border border-outline-variant/30 outline-none focus:border-primary">
+                        <option value="">Any Duration</option>
+                        <option value="1">1 Day Trip</option>
+                        <option value="2-3">2 – 3 Days</option>
+                        <option value="4-7">4 – 7 Days</option>
+                        <option value="8+">8+ Days</option>
+                    </select>
+                </div>
+
+                <div class="flex flex-col gap-1">
+                    <label class="text-[11px] font-bold text-primary/80 uppercase tracking-wide">Departure Month</label>
+                    <select @bind="_monthFilter" class="h-10 px-2.5 rounded-xl bg-surface-container text-xs font-medium text-on-surface border border-outline-variant/30 outline-none focus:border-primary">
+                        <option value="">Any Month</option>
+                        @foreach (var month in AvailableMonths)
+                        {
+                            <option value="@month.Key">@month.Label</option>
+                        }
+                    </select>
+                </div>
+
+                @if (HasAnyActiveCriteria)
+                {
+                    <div class="col-span-2 flex justify-end pt-1 border-t border-outline-variant/20">
+                        <button type="button" @onclick="ResetFilters" class="text-xs font-bold text-error flex items-center gap-1 hover:underline">
+                            <span class="material-symbols-outlined text-[15px]">filter_alt_off</span>
+                            <span>Reset All Filters</span>
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_selectedAgency))
+        {
+            <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-secondary-container/50 border border-secondary/20 text-xs text-primary font-semibold">
+                <span class="flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-[16px] text-secondary">storefront</span>
+                    <span>Filtered by Organizer: @_selectedAgency</span>
+                </span>
+                <button type="button" @onclick="ClearAgencyFilter" class="text-primary/70 hover:text-primary flex items-center">
+                    <span class="material-symbols-outlined text-[16px]">close</span>
+                </button>
+            </div>
+        }
     </section>
 
     <div class="px-screen-edge-mobile">
@@ -64,9 +188,15 @@
         }
         else if (FilteredPackages.Count == 0)
         {
-            <div class="bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/30 text-center shadow-xs my-4">
-                <span class="material-symbols-outlined text-outline text-4xl mb-2">travel_explore</span>
-                <p class="text-on-surface-variant text-sm font-medium">No tour packages match your search query.</p>
+            <div class="bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/30 text-center shadow-xs my-4 flex flex-col items-center gap-3">
+                <span class="material-symbols-outlined text-outline text-4xl">travel_explore</span>
+                <p class="text-on-surface-variant text-sm font-medium">No tour packages match your search or selected filters.</p>
+                @if (HasAnyActiveCriteria)
+                {
+                    <button type="button" @onclick="ResetFilters" class="px-4 py-2 rounded-full bg-primary text-on-primary text-xs font-bold shadow-sm active:scale-95 transition-all">
+                        Clear All Filters
+                    </button>
+                }
             </div>
         }
         else
@@ -75,7 +205,10 @@
             <section class="flex flex-col gap-space-lg shrink-0">
                 @foreach (var package in FilteredPackages)
                 {
-                    <MobileApp.Components.Shared.TourCard Package="package" OnClick="HandleTourClick" />
+                    <MobileApp.Components.Shared.TourCard Package="package"
+                                                          IsFavorite="@AppState.IsFavoriteSchedule(package.ScheduleId)"
+                                                          OnClick="HandleTourClick"
+                                                          OnToggleFavorite="HandleFavoriteToggle" />
                 }
             </section>
         }
@@ -85,34 +218,170 @@
 <MobileApp.Components.Shared.TourDetailsModal @bind-IsVisible="IsModalVisible" Details="SelectedTourDetails" />
 
 @code {
+    [SupplyParameterFromQuery(Name = "agency")]
+    public string? AgencyFilterQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "scheduleId")]
+    public int? ScheduleIdQuery { get; set; }
+
     private List<TourPackageModel> Packages = new();
     private string SearchQuery = string.Empty;
+    private string _selectedAgency = string.Empty;
+    private string _selectedDestination = string.Empty;
+    private string _priceRange = string.Empty;
+    private string _durationFilter = string.Empty;
+    private string _monthFilter = string.Empty;
+    private string _sortBy = "recommended";
+    private bool _onlyAvailable = false;
+    private bool _onlySaved = false;
+    private bool _showFiltersPanel = false;
+    private int? _handledScheduleQueryId;
+
     private bool IsLoading = true;
     private bool IsModalVisible = false;
     private TourDetailsModel? SelectedTourDetails;
     private string? LoadErrorMessage = null;
     private string? TourErrorMessage = null;
 
+    private List<string> AvailableDestinations => Packages
+        .Select(p => p.DestinationCityName)
+        .Where(c => !string.IsNullOrWhiteSpace(c))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(c => c)
+        .ToList();
+
+    private List<(string Key, string Label)> AvailableMonths => Packages
+        .Where(p => p.StartDate != default)
+        .Select(p => (Key: p.StartDate.ToString("yyyy-MM"), Label: p.StartDate.ToString("MMMM yyyy")))
+        .Distinct()
+        .OrderBy(m => m.Key)
+        .ToList();
+
+    private int SavedVisibleCount => Packages.Count(p => AppState.IsFavoriteSchedule(p.ScheduleId));
+
+    private int ActiveFilterCount
+    {
+        get
+        {
+            int count = 0;
+            if (!string.IsNullOrWhiteSpace(_selectedDestination)) count++;
+            if (!string.IsNullOrWhiteSpace(_priceRange)) count++;
+            if (!string.IsNullOrWhiteSpace(_durationFilter)) count++;
+            if (!string.IsNullOrWhiteSpace(_monthFilter)) count++;
+            if (!string.IsNullOrWhiteSpace(_selectedAgency)) count++;
+            return count;
+        }
+    }
+
+    private bool HasAnyActiveCriteria =>
+        ActiveFilterCount > 0 ||
+        !string.IsNullOrWhiteSpace(SearchQuery) ||
+        _onlyAvailable ||
+        _onlySaved ||
+        _sortBy != "recommended";
+
     private List<TourPackageModel> FilteredPackages
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(SearchQuery))
-                return Packages;
+            IEnumerable<TourPackageModel> query = Packages;
 
-            var q = SearchQuery.Trim();
-            return Packages.Where(p => 
-                p.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                p.AgencyName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                p.Difficulty.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                p.IncludedFeature.Contains(q, StringComparison.OrdinalIgnoreCase)
-            ).ToList();
+            if (!string.IsNullOrWhiteSpace(_selectedAgency))
+            {
+                query = query.Where(p => string.Equals(p.AgencyName, _selectedAgency, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+            {
+                var q = SearchQuery.Trim();
+                query = query.Where(p =>
+                    p.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    p.AgencyName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    p.Difficulty.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    p.IncludedFeature.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    p.OriginCityName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    p.DestinationCityName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    p.Duration.Contains(q, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (!string.IsNullOrWhiteSpace(_selectedDestination))
+            {
+                query = query.Where(p =>
+                    string.Equals(p.DestinationCityName, _selectedDestination, StringComparison.OrdinalIgnoreCase));
+            }
+
+            query = _priceRange switch
+            {
+                "under15k" => query.Where(p => p.Price < 15000m),
+                "15k-30k" => query.Where(p => p.Price >= 15000m && p.Price <= 30000m),
+                "over30k" => query.Where(p => p.Price > 30000m),
+                _ => query
+            };
+
+            query = _durationFilter switch
+            {
+                "1" => query.Where(p => p.EffectiveDays <= 1),
+                "2-3" => query.Where(p => p.EffectiveDays >= 2 && p.EffectiveDays <= 3),
+                "4-7" => query.Where(p => p.EffectiveDays >= 4 && p.EffectiveDays <= 7),
+                "8+" => query.Where(p => p.EffectiveDays >= 8),
+                _ => query
+            };
+
+            if (!string.IsNullOrWhiteSpace(_monthFilter))
+            {
+                query = query.Where(p => p.StartDate != default && p.StartDate.ToString("yyyy-MM") == _monthFilter);
+            }
+
+            if (_onlyAvailable)
+            {
+                query = query.Where(p => p.SpotsLeft > 0);
+            }
+
+            if (_onlySaved)
+            {
+                query = query.Where(p => AppState.IsFavoriteSchedule(p.ScheduleId));
+            }
+
+            query = _sortBy switch
+            {
+                "price_asc" => query.OrderBy(p => p.Price),
+                "price_desc" => query.OrderByDescending(p => p.Price),
+                "date_asc" => query.OrderBy(p => p.StartDate),
+                "rating_desc" => query.OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewsCount),
+                _ => query
+            };
+
+            return query.ToList();
         }
     }
 
     protected override async Task OnInitializedAsync()
     {
+        AppState.OnFavoritesChanged += HandleFavoritesChanged;
         await LoadToursAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(AgencyFilterQuery))
+        {
+            _selectedAgency = AgencyFilterQuery;
+        }
+
+        if (ScheduleIdQuery.HasValue && _handledScheduleQueryId != ScheduleIdQuery.Value && Packages.Count > 0)
+        {
+            var match = Packages.FirstOrDefault(p => p.ScheduleId == ScheduleIdQuery.Value);
+            if (match != null)
+            {
+                _handledScheduleQueryId = ScheduleIdQuery.Value;
+                await HandleTourClick(match);
+            }
+        }
+    }
+
+    private void HandleFavoritesChanged()
+    {
+        InvokeAsync(StateHasChanged);
     }
 
     private async Task LoadToursAsync()
@@ -122,6 +391,16 @@
         try
         {
             Packages = await TourService.GetFeaturedToursAsync();
+
+            if (ScheduleIdQuery.HasValue && _handledScheduleQueryId != ScheduleIdQuery.Value)
+            {
+                var match = Packages.FirstOrDefault(p => p.ScheduleId == ScheduleIdQuery.Value);
+                if (match != null)
+                {
+                    _handledScheduleQueryId = ScheduleIdQuery.Value;
+                    await HandleTourClick(match);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -132,6 +411,33 @@
         {
             IsLoading = false;
         }
+    }
+
+    private void HandleFavoriteToggle(TourPackageModel tour)
+    {
+        AppState.ToggleFavoriteSchedule(tour.ScheduleId);
+    }
+
+    private void ClearAgencyFilter()
+    {
+        _selectedAgency = string.Empty;
+        if (!string.IsNullOrWhiteSpace(AgencyFilterQuery))
+        {
+            Navigation.NavigateTo("/market", replace: true);
+        }
+    }
+
+    private void ResetFilters()
+    {
+        SearchQuery = string.Empty;
+        _selectedDestination = string.Empty;
+        _priceRange = string.Empty;
+        _durationFilter = string.Empty;
+        _monthFilter = string.Empty;
+        _sortBy = "recommended";
+        _onlyAvailable = false;
+        _onlySaved = false;
+        ClearAgencyFilter();
     }
 
     private async Task HandleTourClick(TourPackageModel tour)
@@ -154,5 +460,10 @@
             Console.WriteLine($"Error loading tour details: {ex.Message}");
             TourErrorMessage = "Failed to load tour details. Please check your network connection.";
         }
+    }
+
+    public void Dispose()
+    {
+        AppState.OnFavoritesChanged -= HandleFavoritesChanged;
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -32,7 +33,37 @@ namespace Services
 
                 if (response.IsSuccessStatusCode)
                 {
-                    return await response.Content.ReadFromJsonAsync<List<ScheduleResponseModel>>(_jsonOptions) ?? new List<ScheduleResponseModel>();
+                    var schedules = await response.Content.ReadFromJsonAsync<List<ScheduleResponseModel>>(_jsonOptions)
+                                    ?? new List<ScheduleResponseModel>();
+
+                    if (schedules.Count > 0)
+                    {
+                        try
+                        {
+                            var schedIdsCsv = string.Join(",", schedules.Select(s => s.ScheduleId).Distinct());
+                            var bookings = await _http.GetFromJsonAsync<List<ScheduleBookingStatusDto>>(
+                                $"bookings?scheduleid=in.({schedIdsCsv})&select=scheduleid,status",
+                                _jsonOptions);
+
+                            if (bookings != null)
+                            {
+                                var counts = bookings
+                                    .Where(b => !string.Equals(b.Status, "Cancelled", System.StringComparison.OrdinalIgnoreCase) &&
+                                                !string.Equals(b.Status, "Rejected", System.StringComparison.OrdinalIgnoreCase))
+                                    .GroupBy(b => b.ScheduleId)
+                                    .ToDictionary(g => g.Key, g => g.Count());
+
+                                foreach (var sched in schedules)
+                                {
+                                    if (counts.TryGetValue(sched.ScheduleId, out var booked))
+                                        sched.BookedSeats = booked;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    return schedules;
                 }
             }
             catch
@@ -41,6 +72,12 @@ namespace Services
             }
             
             return new List<ScheduleResponseModel>();
+        }
+
+        private class ScheduleBookingStatusDto
+        {
+            public int ScheduleId { get; set; }
+            public string? Status { get; set; }
         }
     }
 }

@@ -18,6 +18,8 @@ namespace Models.Package
         public DateTime StartDate { get; set; }
         public TimeSpan StartTime { get; set; }
         public int MaxParticipants { get; set; }
+        public int BookedSeats { get; set; }
+        public int AvailableSeats => Math.Max(0, MaxParticipants - BookedSeats);
         public string? SpecialNotes { get; set; }
 
         public bool IsCancelled { get; set; }

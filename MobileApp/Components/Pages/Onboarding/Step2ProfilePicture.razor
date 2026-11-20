@@ -4,15 +4,31 @@
 @using IServices
 @inject IAuthService AuthService
 @inject ITouristService TouristService
+@inject MobileApp.Services.AppStateService AppState
 @inject NavigationManager Navigation
 
 <PageTitle>EcoConnect - Profile Picture</PageTitle>
 
 <div class="min-h-screen bg-surface flex flex-col pt-14 pb-10 px-screen-edge-mobile custom-scrollbar overflow-y-auto">
+    <!-- Top Back Bar -->
+    <div class="flex items-center justify-between mb-4">
+        <button type="button" @onclick='() => Navigation.NavigateTo("/onboarding/step1")' class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1 active:scale-95">
+            <span class="material-symbols-outlined text-sm">arrow_back</span>
+            <span>Back</span>
+        </button>
+        @if (_hasExistingProfile)
+        {
+            <button type="button" @onclick='() => Navigation.NavigateTo("/profile")' class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1 active:scale-95">
+                <span class="material-symbols-outlined text-sm">close</span>
+                <span>Return to Profile</span>
+            </button>
+        }
+    </div>
+
     <!-- Header -->
     <div class="mb-8 text-center">
         <p class="text-body-sm text-on-surface-variant mb-2">Step 2 of 3</p>
-        <h1 class="text-headline-sm font-headline-sm font-bold text-primary mb-2">Add a Profile Picture</h1>
+        <h1 class="text-headline-sm font-headline-sm font-bold text-primary mb-2">@(_hasExistingProfile ? "Update Profile Picture" : "Add a Profile Picture")</h1>
         <p class="text-body-md text-on-surface-variant">Help others recognize you on your eco-tours.</p>
         
         <!-- Progress Bar -->
@@ -23,25 +39,26 @@
 
     <!-- Image Selection Area -->
     <div class="flex-1 flex flex-col items-center justify-center py-8">
-        <div class="relative w-40 h-40 rounded-full bg-surface-container-high border-4 border-surface shadow-lg flex items-center justify-center mb-6 overflow-hidden group">
-            @if (!string.IsNullOrEmpty(_selectedImageUrl))
-            {
-                <img src="@_selectedImageUrl" class="w-full h-full object-cover" />
-            }
-            else
-            {
-                <span class="material-symbols-outlined text-6xl text-on-surface-variant/50">person</span>
-            }
-            
+        <div class="relative w-40 h-40 mb-6">
+            <div class="w-40 h-40 rounded-full bg-surface-container-high border-4 border-surface shadow-lg flex items-center justify-center overflow-hidden">
+                @if (!string.IsNullOrEmpty(_selectedImageUrl))
+                {
+                    <img src="@_selectedImageUrl" class="w-full h-full object-cover" />
+                }
+                else
+                {
+                    <span class="material-symbols-outlined text-6xl text-on-surface-variant/50">person</span>
+                }
+            </div>
+
             <InputFile id="profileImageInput" OnChange="HandleFileSelected" accept="image/*" class="hidden" />
-            <label for="profileImageInput" class="absolute inset-0 bg-black/40 flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-white cursor-pointer">
-                <span class="material-symbols-outlined text-3xl mb-1">photo_camera</span>
-                <span class="text-label-sm font-label-sm">Choose Photo</span>
+            <label for="profileImageInput" aria-label="Choose profile photo" class="absolute bottom-1 right-1 w-11 h-11 rounded-full bg-primary text-on-primary shadow-md border-2 border-surface flex items-center justify-center cursor-pointer active:scale-90 transition-transform">
+                <span class="material-symbols-outlined text-xl">photo_camera</span>
             </label>
         </div>
         
         <label for="profileImageInput" class="px-6 py-2.5 rounded-full bg-surface-variant text-on-surface-variant text-label-md font-label-md font-medium hover:bg-surface-container-high transition-colors cursor-pointer inline-block text-center">
-            Select Image
+            @(!string.IsNullOrEmpty(_selectedImageUrl) ? "Change Image" : "Select Image")
         </label>
         
         @if (!string.IsNullOrEmpty(_errorMessage))
@@ -77,14 +94,34 @@
 @code {
     private string? _selectedImageUrl;
     private bool _isLoading;
+    private bool _hasExistingProfile;
     private string? _errorMessage;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         if (!AuthService.IsLoggedIn)
         {
             Navigation.NavigateTo("/");
+            return;
         }
+
+        try
+        {
+            var user = AuthService.CurrentUser;
+            if (user != null && !string.IsNullOrEmpty(user.GoogleUserId))
+            {
+                var existing = await TouristService.GetProfileAsync(user.GoogleUserId);
+                if (existing != null)
+                {
+                    _hasExistingProfile = true;
+                    if (!string.IsNullOrWhiteSpace(existing.ProfileImageUrl))
+                    {
+                        _selectedImageUrl = existing.ProfileImageUrl;
+                    }
+                }
+            }
+        }
+        catch { }
     }
 
     private IBrowserFile? _selectedFile;
@@ -100,7 +137,7 @@
 
     private async Task HandleContinue()
     {
-        if (_selectedFile == null)
+        if (_selectedFile == null && string.IsNullOrEmpty(_selectedImageUrl))
         {
             _errorMessage = "Please select an image or click Skip.";
             return;
@@ -127,7 +164,11 @@
                 if (user != null)
                 {
                     await using var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
-                    await TouristService.UploadProfileImageAsync(user.GoogleUserId, stream, file.Name, file.ContentType);
+                    var updated = await TouristService.UploadProfileImageAsync(user.GoogleUserId, stream, file.Name, file.ContentType);
+                    if (updated != null)
+                    {
+                        AppState.SetTouristInfo(updated.ProfileImageUrl, updated.FullName);
+                    }
                 }
             }
             

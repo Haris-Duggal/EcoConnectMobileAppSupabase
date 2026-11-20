@@ -153,6 +153,18 @@
                                 <span>@booking.PhoneNumber</span>
                             </div>
                         }
+
+                        @if (booking.SelectedAddons.Any())
+                        {
+                            <div class="flex flex-wrap gap-1 pt-1">
+                                @foreach (var addon in booking.SelectedAddons)
+                                {
+                                    <span class="px-2 py-0.5 rounded-lg bg-secondary-container/50 text-on-secondary-fixed-variant text-[11px] font-medium">
+                                        + @addon
+                                    </span>
+                                }
+                            </div>
+                        }
                     </div>
 
                     <!-- Status Explanation Strip -->
@@ -297,6 +309,20 @@
                     <div class="font-bold text-on-surface mt-1">Total Amount: PKR @_selectedBooking.TotalAmount.ToString("N0")</div>
                     <div class="text-on-surface-variant">Status: <span class="font-semibold text-on-surface">@_selectedBooking.Status</span></div>
                     <div class="text-on-surface-variant">Payment: <span class="font-semibold text-on-surface">@_selectedBooking.PaymentStatus</span></div>
+                    @if (_selectedBooking.SelectedAddons.Any())
+                    {
+                        <div class="pt-2 border-t border-outline-variant/20 mt-1 space-y-1">
+                            <div class="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Selected Add-ons</div>
+                            <div class="flex flex-wrap gap-1.5">
+                                @foreach (var addon in _selectedBooking.SelectedAddons)
+                                {
+                                    <span class="px-2 py-0.5 rounded-lg bg-secondary-container/60 text-on-secondary-fixed-variant text-[11px] font-medium">
+                                        + @addon
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
                 </div>
 
                 @if (IsStatusConfirmed(_selectedBooking.Status))

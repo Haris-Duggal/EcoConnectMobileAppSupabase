@@ -91,13 +91,7 @@ namespace Services
                 {
                     Content = JsonContent.Create(payload)
                 };
-                req.Headers.Add("Prefer", "return=representation");
-
-                var response = await _httpClient.SendAsync(req);
-                if (response.IsSuccessStatusCode)
-                {
-                    return await GetProfileAsync(googleUserId);
-                }
+                return await SendProfileSaveAsync(req, googleUserId, model.FullName);
             }
             catch (Exception ex)
             {
@@ -123,19 +117,39 @@ namespace Services
                 {
                     Content = JsonContent.Create(payload)
                 };
-                req.Headers.Add("Prefer", "return=representation");
-
-                var response = await _httpClient.SendAsync(req);
-                if (response.IsSuccessStatusCode)
-                {
-                    return await GetProfileAsync(googleUserId);
-                }
+                return await SendProfileSaveAsync(req, googleUserId, model.FullName);
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error updating tourist profile: {ex.Message}");
             }
             return null;
+        }
+
+        private async Task<TouristProfileModel?> SendProfileSaveAsync(HttpRequestMessage req, string googleUserId, string? fullName)
+        {
+            req.Headers.Add("Prefer", "return=representation");
+            var response = await _httpClient.SendAsync(req);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            if (!string.IsNullOrWhiteSpace(fullName) && !string.IsNullOrWhiteSpace(googleUserId))
+            {
+                try
+                {
+                    var nameReq = new HttpRequestMessage(HttpMethod.Patch, $"googleusers?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
+                    {
+                        Content = JsonContent.Create(new { fullname = fullName.Trim() })
+                    };
+                    await _httpClient.SendAsync(nameReq);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error updating user full name: {ex.Message}");
+                }
+            }
+
+            return await GetProfileAsync(googleUserId);
         }
 
         public async Task<TouristProfileModel?> UploadProfileImageAsync(string googleUserId, Stream fileStream, string fileName, string contentType)

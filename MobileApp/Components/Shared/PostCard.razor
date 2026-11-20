@@ -3,11 +3,12 @@
 @inject HttpClient Http
 @inject IFeedService FeedService
 @inject IAuthService AuthService
+@inject NavigationManager Navigation
 
 <article class="w-full bg-surface border-b border-surface-variant/35 pb-3 mb-2 transition-colors">
     <!-- Post Header -->
     <div class="px-3.5 py-2.5 flex items-center justify-between">
-        <div class="flex items-center gap-2.5 min-w-0">
+        <div class="flex items-center gap-2.5 min-w-0 cursor-pointer" @onclick="NavigateToAgencyTours">
             <div class="relative w-9 h-9 rounded-full ring-1 ring-primary/20 shrink-0 overflow-hidden bg-surface-container">
                 <img class="w-full h-full object-cover" src="@GetImageUrl(Post.AgencyLogoUrl, 150)" alt="@Post.AgencyName">
             </div>
@@ -26,9 +27,33 @@
             </div>
         </div>
         <!-- 3-dot Action -->
-        <button type="button" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors active:scale-95">
-            <span class="material-symbols-outlined text-xl">more_vert</span>
-        </button>
+        <div class="relative">
+            <button type="button"
+                    @onclick="() => _showPostMenu = !_showPostMenu"
+                    aria-label="Post options"
+                    class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-colors active:scale-95">
+                <span class="material-symbols-outlined text-xl">more_vert</span>
+            </button>
+
+            @if (_showPostMenu)
+            {
+                <div class="fixed inset-0 z-20" @onclick="() => _showPostMenu = false"></div>
+                <div class="absolute right-0 top-9 z-30 bg-surface-container-lowest border border-outline-variant/30 rounded-2xl shadow-xl py-1 min-w-[190px] animate-scale-up origin-top-right">
+                    <button type="button"
+                            @onclick="() => { _showPostMenu = false; NavigateToAgencyTours(); }"
+                            class="w-full px-3.5 py-2.5 text-left text-primary text-xs font-semibold flex items-center gap-2 hover:bg-surface-container transition-colors">
+                        <span class="material-symbols-outlined text-[17px]">storefront</span>
+                        <span class="truncate">View Tours by @Post.AgencyName</span>
+                    </button>
+                    <button type="button"
+                            @onclick="SharePostAsync"
+                            class="w-full px-3.5 py-2.5 text-left text-on-surface text-xs font-semibold flex items-center gap-2 hover:bg-surface-container transition-colors border-t border-outline-variant/15">
+                        <span class="material-symbols-outlined text-[17px]">share</span>
+                        <span>Share Post</span>
+                    </button>
+                </div>
+            }
+        </div>
     </div>
 
     <!-- Post Media Container (Fixed 3:4 Aspect Ratio, Flush Edge-to-Edge) -->
@@ -163,9 +188,38 @@
     [Parameter] public EventCallback<PostModel> OnLikeToggle { get; set; }
 
     private bool ShowComments = false;
+    private bool _showPostMenu = false;
     private string _newCommentText = "";
     private bool _isSubmittingComment = false;
     private string? _commentErrorMessage = null;
+
+    private void NavigateToAgencyTours()
+    {
+        if (!string.IsNullOrWhiteSpace(Post.AgencyName))
+        {
+            Navigation.NavigateTo($"/market?agency={Uri.EscapeDataString(Post.AgencyName)}");
+        }
+    }
+
+    private async Task SharePostAsync()
+    {
+        _showPostMenu = false;
+        try
+        {
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+                new Microsoft.Maui.ApplicationModel.DataTransfer.ShareTextRequest
+                {
+                    Title = $"EcoConnect Update from {Post.AgencyName}",
+                    Text = string.IsNullOrWhiteSpace(Post.Caption)
+                        ? $"Check out updates from {Post.AgencyName} on EcoConnect!"
+                        : $"{Post.AgencyName}: {Post.Caption}"
+                });
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error sharing post: {ex.Message}");
+        }
+    }
 
     private async Task OnLikeClicked()
     {

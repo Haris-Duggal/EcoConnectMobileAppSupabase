@@ -130,8 +130,19 @@
                     </span>
                 </div>
 
+                DateTime? prevDate = null;
                 @foreach (var msg in messages)
                 {
+                    var localDate = msg.SentAt.ToLocalTime().Date;
+                    if (!prevDate.HasValue || prevDate.Value != localDate)
+                    {
+                        prevDate = localDate;
+                        <div class="flex justify-center my-3">
+                            <span class="px-3 py-0.5 rounded-full bg-surface-container-high text-[10px] font-semibold text-on-surface-variant border border-outline-variant/20 shadow-xs">
+                                @FormatDateSeparator(localDate)
+                            </span>
+                        </div>
+                    }
                     <ChatBubble Message="@msg" />
                 }
             }
@@ -265,13 +276,14 @@
     private bool isProcessing = false;
     private string? chatErrorMessage;
     private bool isLoading = true;
+    private bool _shouldScrollToBottom = false;
 
     protected override async Task OnInitializedAsync()
     {
         var user = AuthService.CurrentUser;
         if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
         {
-            Navigation.NavigateTo("/login");
+            Navigation.NavigateTo("/");
             return;
         }
 
@@ -306,20 +318,23 @@
 
             if (conversation != null && conversation.Status == "Archived")
             {
-                // Load archived messages from Azure SQL
+                // Load archived messages
                 messages = await ChatService.GetArchivedMessagesAsync(ConversationId, currentUserId);
             }
             else
             {
-                // Active chat: load local SQLite messages
+                // Active chat: load local + synced Supabase messages
                 messages = await ChatService.GetLocalMessagesAsync(ConversationId, currentUserId);
 
-                // Setup SignalR connection and handlers
+                // Setup SignalR connection and handlers (guard against duplicate subscriptions)
+                HubClient.OnMessageReceived -= OnHubMessageReceived;
+                HubClient.OnUserTyping -= OnHubUserTyping;
                 HubClient.OnMessageReceived += OnHubMessageReceived;
                 HubClient.OnUserTyping += OnHubUserTyping;
 
                 await HubClient.JoinTripGroupAsync(ConversationId);
             }
+            _shouldScrollToBottom = true;
         }
         catch (Exception ex)
         {
@@ -329,6 +344,27 @@
         {
             isLoading = false;
         }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_shouldScrollToBottom && !isLoading)
+        {
+            _shouldScrollToBottom = false;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("eval", "var c=document.getElementById('chatMessagesContainer'); if(c){c.scrollTop=c.scrollHeight;}");
+            }
+            catch { }
+        }
+    }
+
+    private static string FormatDateSeparator(DateTime localDate)
+    {
+        var today = DateTime.Now.Date;
+        if (localDate == today) return "Today";
+        if (localDate == today.AddDays(-1)) return "Yesterday";
+        return localDate.ToString("MMM dd, yyyy");
     }
 
     private async Task OnHubMessageReceived(TripMessageBroadcastDto dto)
@@ -353,6 +389,7 @@
         await InvokeAsync(() =>
         {
             messages.Add(newMsg);
+            _shouldScrollToBottom = true;
             StateHasChanged();
         });
     }
@@ -430,6 +467,7 @@
         // 1. Save to local SQLite
         await ChatService.SaveLocalMessageAsync(msg);
         messages.Add(msg);
+        _shouldScrollToBottom = true;
 
         // 2. Broadcast via SignalR to group
         var broadcast = new TripMessageBroadcastDto

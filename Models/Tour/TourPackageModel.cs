@@ -23,7 +23,12 @@ namespace Models.Tour
         public string IncludedFeatureIcon { get; set; } = "landscape";
         public bool IsGuideVerified { get; set; } = true;
         public int SpotsLeft { get; set; } = 5;
-        
+        public int MaxParticipants { get; set; }
+        public int Days { get; set; }
+        public int Nights { get; set; }
+        public string OriginCityName { get; set; } = string.Empty;
+        public string DestinationCityName { get; set; } = string.Empty;
+
         public string GuideInitials 
         { 
             get 
@@ -32,15 +37,61 @@ namespace Models.Tour
                 return AgencyName.Length >= 2 ? AgencyName.Substring(0, 2).ToUpper() : AgencyName.ToUpper();
             }
         }
-        
-        public string Duration
+
+        public int EffectiveDays => Days > 0 ? Days : Math.Max(1, (EndDate.Date - StartDate.Date).Days);
+
+        public int EffectiveNights => Days > 0 ? Math.Max(0, Nights) : Math.Max(0, EffectiveDays - 1);
+
+        public string Duration => FormatDuration(EffectiveDays, EffectiveNights);
+
+        public string RouteDisplay => FormatRoute(OriginCityName, DestinationCityName);
+
+        public string DateRangeDisplay
         {
             get
             {
-                var days = (EndDate - StartDate).Days;
-                if (days <= 0) days = 1;
-                return $"{days}D / {Math.Max(1, days - 1)}N";
+                if (StartDate == default) return "Dates to be announced";
+                var computedEnd = EndDate > StartDate ? EndDate : StartDate.AddDays(Math.Max(0, EffectiveDays - 1));
+                if (computedEnd.Date <= StartDate.Date)
+                    return StartDate.ToString("MMM dd, yyyy");
+
+                return StartDate.Year == computedEnd.Year
+                    ? $"{StartDate:MMM dd} – {computedEnd:MMM dd, yyyy}"
+                    : $"{StartDate:MMM dd, yyyy} – {computedEnd:MMM dd, yyyy}";
             }
+        }
+
+        /// <summary>
+        /// Formats tour duration into plain, non-technical English (e.g. "3 Days, 2 Nights" or "1 Day Trip").
+        /// </summary>
+        public static string FormatDuration(int days, int nights)
+        {
+            var safeDays = Math.Max(1, days);
+            var safeNights = Math.Max(0, nights);
+
+            if (safeDays == 1 && safeNights == 0)
+                return "1 Day Trip";
+
+            var dayLabel = safeDays == 1 ? "1 Day" : $"{safeDays} Days";
+            var nightLabel = safeNights == 1 ? "1 Night" : $"{safeNights} Nights";
+            return $"{dayLabel}, {nightLabel}";
+        }
+
+        /// <summary>
+        /// Formats an origin-to-destination route label cleanly.
+        /// </summary>
+        public static string FormatRoute(string? origin, string? destination, string fallback = "")
+        {
+            var hasOrigin = !string.IsNullOrWhiteSpace(origin);
+            var hasDest = !string.IsNullOrWhiteSpace(destination);
+
+            if (hasOrigin && hasDest)
+                return $"{origin!.Trim()} → {destination!.Trim()}";
+            if (hasDest)
+                return destination!.Trim();
+            if (hasOrigin)
+                return origin!.Trim();
+            return fallback;
         }
     }
 }
