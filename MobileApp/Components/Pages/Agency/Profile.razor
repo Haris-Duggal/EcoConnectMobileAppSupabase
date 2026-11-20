@@ -28,7 +28,7 @@
         <div class="bg-surface-container-lowest rounded-2xl p-8 border border-error/20 text-center shadow-xs my-6 flex flex-col items-center gap-3">
             <span class="material-symbols-outlined text-error text-4xl">error</span>
             <p class="text-error font-medium">Failed to load agency profile.</p>
-            <button @onclick="LoadAgencyProfileAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+            <button @onclick="() => LoadAgencyProfileAsync(true)" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
                 Retry
             </button>
         </div>
@@ -195,7 +195,14 @@
         }
 
         AppState.OnProfileMenuClicked += HandleOpenMenu;
-        await LoadAgencyProfileAsync();
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadAgencyProfileAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadAgencyProfileAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
     }
 
     private void HandleOpenMenu()
@@ -204,19 +211,33 @@
         InvokeAsync(StateHasChanged);
     }
 
-    private async Task LoadAgencyProfileAsync()
+    private async Task LoadAgencyProfileAsync(bool forceRefresh = false)
     {
+        var user = AuthService.CurrentUser;
+        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        {
+            isLoading = false;
+            return;
+        }
+
+        if (!forceRefresh &&
+            AppState.CachedAgencyProfile != null &&
+            string.Equals(AppState.CachedAgencyProfileUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            agency = AppState.CachedAgencyProfile;
+            isLoading = false;
+            return;
+        }
+
         isLoading = true;
         try
         {
-            var user = AuthService.CurrentUser;
-            if (user != null && !string.IsNullOrEmpty(user.GoogleUserId))
+            agency = await AgencyService.GetAgencyProfileAsync(user.GoogleUserId);
+            if (agency != null)
             {
-                agency = await AgencyService.GetAgencyProfileAsync(user.GoogleUserId);
-                if (agency != null)
-                {
-                    AppState.SetAgencyInfo(agency.LogoUrl, agency.AgencyName);
-                }
+                AppState.CachedAgencyProfile = agency;
+                AppState.CachedAgencyProfileUserId = user.GoogleUserId;
+                AppState.SetAgencyInfo(agency.LogoUrl, agency.AgencyName);
             }
         }
         catch (Exception ex)
@@ -239,6 +260,7 @@
     private void Logout()
     {
         _isMenuOpen = false;
+        AppState.ClearAllCaches();
         AppState.SwitchToTouristMode();
         AuthService.Logout();
         Navigation.NavigateTo("/");
@@ -247,5 +269,6 @@
     public void Dispose()
     {
         AppState.OnProfileMenuClicked -= HandleOpenMenu;
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

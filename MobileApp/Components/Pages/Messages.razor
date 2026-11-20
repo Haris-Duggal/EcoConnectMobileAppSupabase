@@ -4,7 +4,9 @@
 @using IServices
 @inject IChatService ChatService
 @inject IAuthService AuthService
+@inject MobileApp.Services.AppStateService AppState
 @inject NavigationManager Navigation
+@implements IDisposable
 
 <PageTitle>EcoConnect - Messages</PageTitle>
 
@@ -61,7 +63,7 @@
             <div class="bg-surface-container-lowest border border-error/20 rounded-2xl p-8 text-center space-y-3 shadow-xs">
                 <span class="material-symbols-outlined text-error text-3xl">cloud_off</span>
                 <p class="text-xs text-error font-semibold">@errorMessage</p>
-                <button type="button" @onclick="LoadConversationsAsync" class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-xs hover:bg-primary/90 active:scale-95 transition-all">
+                <button type="button" @onclick="() => LoadConversationsAsync(true)" class="px-4 py-2 rounded-xl bg-primary text-white text-xs font-semibold shadow-xs hover:bg-primary/90 active:scale-95 transition-all">
                     Retry
                 </button>
             </div>
@@ -144,14 +146,30 @@
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadConversationsAsync();
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadConversationsAsync(forceRefresh: false);
     }
 
-    private async Task LoadConversationsAsync()
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadConversationsAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadConversationsAsync(bool forceRefresh = false)
     {
         var user = AuthService.CurrentUser;
         if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
         {
+            isLoading = false;
+            return;
+        }
+
+        if (!forceRefresh &&
+            AppState.CachedConversations != null &&
+            string.Equals(AppState.CachedConversationsUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            conversations = AppState.CachedConversations;
             isLoading = false;
             return;
         }
@@ -161,6 +179,8 @@
             isLoading = true;
             errorMessage = null;
             conversations = await ChatService.GetMyTripConversationsAsync(user.GoogleUserId);
+            AppState.CachedConversations = conversations;
+            AppState.CachedConversationsUserId = user.GoogleUserId;
         }
         catch (Exception ex)
         {
@@ -176,5 +196,10 @@
     private void OpenChat(TripConversationModel conversation)
     {
         Navigation.NavigateTo($"/chat/{conversation.ConversationId}");
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

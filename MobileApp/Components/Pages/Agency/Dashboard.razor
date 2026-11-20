@@ -6,6 +6,7 @@
 @inject IServices.IAgencyDashboardService DashboardService
 @inject IServices.IAuthService AuthService
 @inject IServices.IAgencyService AgencyService
+@implements IDisposable
 
 <PageTitle>EcoConnect - Agency Dashboard</PageTitle>
 
@@ -147,19 +148,51 @@
             return;
         }
 
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadDashboardAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadDashboardAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadDashboardAsync(bool forceRefresh = false)
+    {
         var agencyId = AuthService.CurrentUser?.AgencyId;
         var googleUserId = AuthService.CurrentUser?.GoogleUserId;
+
+        if (!forceRefresh &&
+            AppState.CachedAgencyStats != null &&
+            string.Equals(AppState.CachedAgencyStatsUserId, googleUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            _stats = AppState.CachedAgencyStats;
+            _isLoading = false;
+            return;
+        }
+
+        _isLoading = true;
         if (string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
         {
             var agency = await AgencyService.GetAgencyProfileAsync(googleUserId);
             agencyId = agency?.AgencyId;
+            if (!string.IsNullOrEmpty(agencyId) && AuthService.CurrentUser != null)
+                AuthService.CurrentUser.AgencyId = agencyId;
         }
 
         if (!string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
         {
             _stats = await DashboardService.GetDashboardStatsAsync(agencyId, googleUserId);
+            AppState.CachedAgencyStats = _stats;
+            AppState.CachedAgencyStatsUserId = googleUserId;
         }
-        
+
         _isLoading = false;
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

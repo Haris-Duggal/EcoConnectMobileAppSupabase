@@ -7,6 +7,7 @@
 @inject IServices.IAuthService AuthService
 @inject IServices.IAgencyService AgencyService
 @inject HttpClient Http
+@implements IDisposable
 
 <PageTitle>EcoConnect - Agency Packages</PageTitle>
 
@@ -325,25 +326,57 @@
             return;
         }
 
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadPackagesAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadPackagesAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadPackagesAsync(bool forceRefresh = false)
+    {
         var agencyId = AuthService.CurrentUser?.AgencyId;
         var googleUserId = AuthService.CurrentUser?.GoogleUserId;
+
+        if (!forceRefresh &&
+            AppState.CachedAgencyStats != null &&
+            string.Equals(AppState.CachedAgencyStatsUserId, googleUserId, StringComparison.OrdinalIgnoreCase))
+        {
+            _packages = AppState.CachedAgencyStats.Packages;
+            _isLoading = false;
+            return;
+        }
+
+        _isLoading = true;
         if (string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
         {
             var agency = await AgencyService.GetAgencyProfileAsync(googleUserId);
             agencyId = agency?.AgencyId;
+            if (!string.IsNullOrEmpty(agencyId) && AuthService.CurrentUser != null)
+                AuthService.CurrentUser.AgencyId = agencyId;
         }
 
         if (!string.IsNullOrEmpty(agencyId) && !string.IsNullOrEmpty(googleUserId))
         {
             var stats = await DashboardService.GetDashboardStatsAsync(agencyId, googleUserId);
+            AppState.CachedAgencyStats = stats;
+            AppState.CachedAgencyStatsUserId = googleUserId;
             _packages = stats.Packages;
         }
-        
+
         _isLoading = false;
     }
 
     private void GoBack()
     {
         Navigation.NavigateTo("/agency");
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

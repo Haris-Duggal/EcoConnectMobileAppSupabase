@@ -3,6 +3,8 @@
 @using IServices
 @inject IAuthService AuthService
 @inject IBookingService BookingService
+@inject MobileApp.Services.AppStateService AppState
+@implements IDisposable
 
 <PageTitle>EcoConnect - Trip Wall</PageTitle>
 
@@ -198,10 +200,52 @@
 
     protected override async Task OnInitializedAsync()
     {
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadTripWallAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadTripWallAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadTripWallAsync(bool forceRefresh = false)
+    {
         var user = AuthService.CurrentUser;
-        if (user != null)
+        if (user == null)
         {
-            var allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
+            _isLoading = false;
+            return;
+        }
+
+        if (!forceRefresh &&
+            AppState.CachedMyBookings != null &&
+            string.Equals(AppState.CachedBookingsUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase) &&
+            AppState.CachedTripWallMedia != null)
+        {
+            _completedTrips = AppState.CachedMyBookings.Where(b => b.Status == "Completed").ToList();
+            _selectedTrip ??= _completedTrips.FirstOrDefault();
+            _wallMedia = AppState.CachedTripWallMedia;
+            _isLoading = false;
+            return;
+        }
+
+        _isLoading = true;
+        try
+        {
+            List<BookingResponseModel> allBookings;
+            if (!forceRefresh && AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase))
+            {
+                allBookings = AppState.CachedMyBookings;
+            }
+            else
+            {
+                allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
+                AppState.CachedMyBookings = allBookings;
+                AppState.CachedBookingsUserId = user.GoogleUserId;
+            }
+
             _completedTrips = allBookings.Where(b => b.Status == "Completed").ToList();
             _selectedTrip = _completedTrips.FirstOrDefault();
 
@@ -215,9 +259,16 @@
             {
                 _wallMedia = await BookingService.GetTripWallMediaAsync(scheduleIds);
             }
+            else
+            {
+                _wallMedia = new List<TripWallMediaModel>();
+            }
+            AppState.CachedTripWallMedia = _wallMedia;
         }
-        
-        _isLoading = false;
+        finally
+        {
+            _isLoading = false;
+        }
     }
 
     private int GetTripPhotoCount(BookingResponseModel trip)
@@ -274,6 +325,7 @@
             if (uploaded != null)
             {
                 _wallMedia.Insert(0, uploaded);
+                AppState.CachedTripWallMedia = _wallMedia;
                 _isSuccess = true;
                 _statusMessage = "Trip memory uploaded to the wall!";
             }
@@ -292,5 +344,10 @@
         {
             _isUploading = false;
         }
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

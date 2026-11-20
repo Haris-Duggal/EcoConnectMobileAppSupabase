@@ -5,7 +5,9 @@
 @inject IBookingService BookingService
 @inject ITourService TourService
 @inject IChatService ChatService
+@inject MobileApp.Services.AppStateService AppState
 @inject NavigationManager Navigation
+@implements IDisposable
 
 <PageTitle>EcoConnect - My Trips</PageTitle>
 
@@ -20,7 +22,7 @@ else if (!string.IsNullOrEmpty(_errorMessage))
     <div class="flex flex-col items-center justify-center h-full p-8 text-center gap-3">
         <span class="material-symbols-outlined text-error text-4xl">cloud_off</span>
         <p class="text-error font-medium text-sm">@_errorMessage</p>
-        <button @onclick="LoadTripsAsync" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
+        <button @onclick="() => LoadTripsAsync(true)" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
             Retry
         </button>
     </div>
@@ -338,29 +340,62 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadTripsAsync();
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        await LoadTripsAsync(forceRefresh: false);
     }
 
-    private async Task LoadTripsAsync()
+    private async Task HandlePullRefreshAsync()
     {
-        _isLoading = true;
-        _errorMessage = null;
+        await LoadTripsAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
+    }
 
+    private async Task LoadTripsAsync(bool forceRefresh = false)
+    {
+        _errorMessage = null;
+        var user = AuthService.CurrentUser;
+        var userId = user?.GoogleUserId;
+
+        bool hasCachedBookings = user == null || (AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, userId, StringComparison.OrdinalIgnoreCase));
+        bool hasCachedTours = AppState.CachedTours != null;
+
+        if (!forceRefresh && hasCachedBookings && hasCachedTours)
+        {
+            if (user != null && AppState.CachedMyBookings != null)
+                PartitionBookings(AppState.CachedMyBookings);
+            _suggestedTours = AppState.CachedTours!;
+            _isLoading = false;
+            return;
+        }
+
+        _isLoading = true;
         try
         {
-            var user = AuthService.CurrentUser;
             if (user != null)
             {
-                var allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
-                _upcomingTrips = allBookings.Where(b => !string.Equals(b.Status, "Completed", StringComparison.OrdinalIgnoreCase) &&
-                                                        !string.Equals(b.Status, "Cancelled", StringComparison.OrdinalIgnoreCase) &&
-                                                        !string.Equals(b.Status, "Rejected", StringComparison.OrdinalIgnoreCase)).ToList();
-                _completedTrips = allBookings.Where(b => string.Equals(b.Status, "Completed", StringComparison.OrdinalIgnoreCase)).ToList();
-                _cancelledTrips = allBookings.Where(b => string.Equals(b.Status, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
-                                                         string.Equals(b.Status, "Rejected", StringComparison.OrdinalIgnoreCase)).ToList();
+                List<BookingResponseModel> allBookings;
+                if (!forceRefresh && AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, userId, StringComparison.OrdinalIgnoreCase))
+                {
+                    allBookings = AppState.CachedMyBookings;
+                }
+                else
+                {
+                    allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
+                    AppState.CachedMyBookings = allBookings;
+                    AppState.CachedBookingsUserId = user.GoogleUserId;
+                }
+                PartitionBookings(allBookings);
             }
-            
-            _suggestedTours = await TourService.GetFeaturedToursAsync();
+
+            if (!forceRefresh && AppState.CachedTours != null)
+            {
+                _suggestedTours = AppState.CachedTours;
+            }
+            else
+            {
+                _suggestedTours = await TourService.GetFeaturedToursAsync();
+                AppState.CachedTours = _suggestedTours;
+            }
         }
         catch (Exception ex)
         {
@@ -371,6 +406,16 @@ else
         {
             _isLoading = false;
         }
+    }
+
+    private void PartitionBookings(List<BookingResponseModel> allBookings)
+    {
+        _upcomingTrips = allBookings.Where(b => !string.Equals(b.Status, "Completed", StringComparison.OrdinalIgnoreCase) &&
+                                                !string.Equals(b.Status, "Cancelled", StringComparison.OrdinalIgnoreCase) &&
+                                                !string.Equals(b.Status, "Rejected", StringComparison.OrdinalIgnoreCase)).ToList();
+        _completedTrips = allBookings.Where(b => string.Equals(b.Status, "Completed", StringComparison.OrdinalIgnoreCase)).ToList();
+        _cancelledTrips = allBookings.Where(b => string.Equals(b.Status, "Cancelled", StringComparison.OrdinalIgnoreCase) ||
+                                                 string.Equals(b.Status, "Rejected", StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     private static bool IsConfirmedStatus(string? status) =>
@@ -430,6 +475,9 @@ else
                 target.PaymentStatus = "Cancelled";
                 _upcomingTrips.Remove(target);
                 _cancelledTrips.Insert(0, target);
+                AppState.InvalidateToursCache();
+                AppState.InvalidateChatsCache();
+                AppState.InvalidateAgencyCache();
                 _infoIsSuccess = true;
                 _infoBanner = $"Booking #{target.BookingId} has been cancelled.";
             }
@@ -479,5 +527,10 @@ else
         }
 
         Navigation.NavigateTo("/messages");
+    }
+
+    public void Dispose()
+    {
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }

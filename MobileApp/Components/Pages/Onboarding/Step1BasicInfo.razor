@@ -207,6 +207,8 @@
                 {
                     if (!string.IsNullOrWhiteSpace(profile.FullName))
                         user.FullName = profile.FullName;
+                    AppState.CachedTouristProfile = profile;
+                    AppState.CachedProfileUserId = user.GoogleUserId;
                     AppState.SetTouristInfo(profile.ProfileImageUrl, profile.FullName ?? user.FullName);
 
                     if (_returnToProfileAfterSave)

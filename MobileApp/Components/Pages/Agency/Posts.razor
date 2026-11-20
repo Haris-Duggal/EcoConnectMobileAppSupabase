@@ -390,6 +390,7 @@
         }
 
         AppState.OnCreatePostClicked += HandleCreatePostRequested;
+        AppState.OnRefreshRequested += HandlePullRefreshAsync;
 
         _agencyId = AuthService.CurrentUser?.AgencyId ?? "";
         _googleUserId = AuthService.CurrentUser?.GoogleUserId ?? "";
@@ -404,7 +405,13 @@
             }
         }
         
-        await LoadDataAsync();
+        await LoadDataAsync(forceRefresh: false);
+    }
+
+    private async Task HandlePullRefreshAsync()
+    {
+        await LoadDataAsync(forceRefresh: true);
+        await InvokeAsync(StateHasChanged);
     }
 
     private void HandleCreatePostRequested()
@@ -413,8 +420,19 @@
         InvokeAsync(StateHasChanged);
     }
 
-    private async Task LoadDataAsync()
+    private async Task LoadDataAsync(bool forceRefresh = false)
     {
+        if (!forceRefresh &&
+            AppState.CachedAgencyPosts != null &&
+            AppState.CachedAgencyStories != null &&
+            string.Equals(AppState.CachedAgencyFeedAgencyId, _agencyId, StringComparison.OrdinalIgnoreCase))
+        {
+            _posts = AppState.CachedAgencyPosts;
+            _stories = AppState.CachedAgencyStories;
+            _isLoading = false;
+            return;
+        }
+
         _isLoading = true;
         StateHasChanged();
 
@@ -427,6 +445,9 @@
 
             _posts = agencyPostsTask.Result.OrderByDescending(p => p.CreatedAt).ToList();
             _stories = agencyStoriesTask.Result.OrderByDescending(s => s.CreatedAt).ToList();
+            AppState.CachedAgencyPosts = _posts;
+            AppState.CachedAgencyStories = _stories;
+            AppState.CachedAgencyFeedAgencyId = _agencyId;
         }
         catch (Exception ex)
         {
@@ -599,6 +620,7 @@
                 if (result != null)
                 {
                     _posts.Insert(0, result);
+                    AppState.InvalidateFeedCache();
                 }
                 else
                 {
@@ -619,6 +641,7 @@
                 {
                     _stories.Insert(0, result);
                     _showArchivedStories = false;
+                    AppState.InvalidateFeedCache();
                 }
                 else
                 {
@@ -666,6 +689,7 @@
             if (success)
             {
                 _posts.Remove(_postToDelete);
+                AppState.InvalidateFeedCache();
             }
         }
         catch (Exception ex)
@@ -690,6 +714,7 @@
             if (success)
             {
                 _stories.Remove(_storyToDelete);
+                AppState.InvalidateFeedCache();
             }
         }
         catch (Exception ex)
@@ -707,5 +732,6 @@
     public void Dispose()
     {
         AppState.OnCreatePostClicked -= HandleCreatePostRequested;
+        AppState.OnRefreshRequested -= HandlePullRefreshAsync;
     }
 }
