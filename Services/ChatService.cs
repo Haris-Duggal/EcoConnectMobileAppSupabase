@@ -107,6 +107,32 @@ namespace Services
         {
             try
             {
+                try
+                {
+                    var rpcRes = await _http.PostAsJsonAsync(
+                        "rpc/sp_api_chat_getorcreatetripgroup",
+                        new { p_schedule_id = scheduleId, p_google_user_id = googleUserId });
+
+                    if (rpcRes.IsSuccessStatusCode)
+                    {
+                        var rpcRows = await rpcRes.Content.ReadFromJsonAsync<List<TripConversationModel>>(_jsonOptions);
+                        var conv = rpcRows?.FirstOrDefault();
+                        if (conv != null && conv.ConversationId > 0)
+                        {
+                            conv.GroupName = !string.IsNullOrWhiteSpace(conv.GroupName) ? conv.GroupName : "Expedition Group";
+                            conv.AgencyId ??= string.Empty;
+                            conv.AgencyUserId ??= string.Empty;
+                            conv.Status = string.IsNullOrWhiteSpace(conv.Status) ? "Active" : conv.Status;
+                            conv.PackageId ??= string.Empty;
+                            return conv;
+                        }
+                    }
+                }
+                catch (Exception rpcEx)
+                {
+                    Console.WriteLine($"RPC sp_api_chat_getorcreatetripgroup failed, falling back to REST: {rpcEx.Message}");
+                }
+
                 var url = $"conversations?scheduleid=eq.{scheduleId}&select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)";
                 var existing = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions);
                 if (existing != null && existing.Count > 0)
