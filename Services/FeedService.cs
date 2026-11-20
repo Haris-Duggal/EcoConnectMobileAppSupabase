@@ -42,12 +42,13 @@ namespace Services
                 if (response.IsSuccessStatusCode)
                 {
                     var rows = await response.Content.ReadFromJsonAsync<List<TimelineRpcRow>>(_jsonOptions) ?? new List<TimelineRpcRow>();
-                    return rows.Select(r => new PostModel
+                    var posts = rows.Select(r => new PostModel
                     {
                         PostId = r.PostId,
                         AgencyId = r.AgencyId ?? string.Empty,
                         AgencyName = r.AgencyName ?? string.Empty,
                         AgencyLogoUrl = r.LogoUrl ?? string.Empty,
+                        Location = r.Location ?? string.Empty,
                         ImageUrl = r.ImageUrl ?? string.Empty,
                         Caption = r.Content ?? string.Empty,
                         LikesCount = r.LikeCount,
@@ -56,6 +57,33 @@ namespace Services
                         CreatedAt = r.CreatedAt,
                         RecentComments = r.CommentsJson ?? new List<CommentModel>()
                     }).ToList();
+
+                    if (posts.Count > 0 && posts.Any(p => string.IsNullOrWhiteSpace(p.Location)))
+                    {
+                        try
+                        {
+                            var postIdsCsv = string.Join(",", posts.Select(p => p.PostId).Distinct());
+                            var metaRows = await _httpClient.GetFromJsonAsync<List<PostJoinedRow>>(
+                                $"posts?postid=in.({postIdsCsv})&select=postid,location,agencies(cities(cityname))",
+                                _jsonOptions);
+                            if (metaRows != null)
+                            {
+                                var lookup = metaRows.ToDictionary(m => m.PostId, m => m);
+                                foreach (var post in posts)
+                                {
+                                    if (string.IsNullOrWhiteSpace(post.Location) && lookup.TryGetValue(post.PostId, out var meta))
+                                    {
+                                        post.Location = !string.IsNullOrWhiteSpace(meta.Location)
+                                            ? meta.Location!
+                                            : (meta.Agencies?.Cities?.CityName ?? string.Empty);
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+
+                    return posts;
                 }
             }
             catch (Exception ex)
@@ -73,7 +101,7 @@ namespace Services
             try
             {
                 var viewerId = _authService.CurrentUser?.GoogleUserId ?? string.Empty;
-                var url = $"posts?agencyid=eq.{Uri.EscapeDataString(agencyId)}&select=*,agencies(agencyname,logourl,isverified),likes(googleuserid),comments(commentid,postid,googleuserid,content,createdat,googleusers(fullname,tourists(profileimageurl)))&order=createdat.desc";
+                var url = $"posts?agencyid=eq.{Uri.EscapeDataString(agencyId)}&select=*,agencies(agencyname,logourl,isverified,cities(cityname)),likes(googleuserid),comments(commentid,postid,googleuserid,content,createdat,googleusers(fullname,tourists(profileimageurl)))&order=createdat.desc";
                 var rows = await _httpClient.GetFromJsonAsync<List<PostJoinedRow>>(url, _jsonOptions) ?? new List<PostJoinedRow>();
 
                 return rows.Select(r =>
@@ -86,6 +114,7 @@ namespace Services
                         AgencyId = r.AgencyId ?? agencyId,
                         AgencyName = r.Agencies?.AgencyName ?? string.Empty,
                         AgencyLogoUrl = r.Agencies?.LogoUrl ?? string.Empty,
+                        Location = !string.IsNullOrWhiteSpace(r.Location) ? r.Location : (r.Agencies?.Cities?.CityName ?? string.Empty),
                         ImageUrl = r.ImageUrl ?? string.Empty,
                         Caption = r.Content ?? string.Empty,
                         LikesCount = likes.Count,
@@ -363,6 +392,7 @@ namespace Services
             public string? AgencyName { get; set; }
             public string? LogoUrl { get; set; }
             public bool IsVerified { get; set; }
+            public string? Location { get; set; }
             public int LikeCount { get; set; }
             public int CommentCount { get; set; }
             public bool IsLikedByMe { get; set; }
@@ -375,6 +405,7 @@ namespace Services
         {
             public long PostId { get; set; }
             public string? AgencyId { get; set; }
+            public string? Location { get; set; }
             public string? Content { get; set; }
             public string? ImageUrl { get; set; }
             public DateTime CreatedAt { get; set; }
@@ -398,6 +429,12 @@ namespace Services
             public string? AgencyName { get; set; }
             public string? LogoUrl { get; set; }
             public bool IsVerified { get; set; }
+            public FeedCityNestedDto? Cities { get; set; }
+        }
+
+        private class FeedCityNestedDto
+        {
+            public string? CityName { get; set; }
         }
 
         private class PostLikeDto

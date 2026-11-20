@@ -35,7 +35,19 @@ namespace Services
                     var tours = await response.Content.ReadFromJsonAsync<List<TourPackageModel>>(_jsonOptions) ?? new List<TourPackageModel>();
                     if (tours.Count > 0)
                     {
-                        await EnrichToursMetadataAsync(tours);
+                        foreach (var tour in tours)
+                        {
+                            tour.CoverImage ??= string.Empty;
+                            tour.AgencyName ??= string.Empty;
+                            tour.Title ??= string.Empty;
+                            tour.Difficulty = string.IsNullOrWhiteSpace(tour.Difficulty) ? "Moderate" : tour.Difficulty;
+                            tour.IncludedFeature = string.IsNullOrWhiteSpace(tour.IncludedFeature) ? "Guided Tour" : tour.IncludedFeature;
+                        }
+
+                        if (tours.Any(t => string.IsNullOrWhiteSpace(t.OriginCityName) || t.Days <= 0))
+                        {
+                            await EnrichToursMetadataAsync(tours);
+                        }
                     }
                     return tours;
                 }
@@ -73,7 +85,7 @@ namespace Services
             try
             {
                 var scheduleIdsCsv = string.Join(",", tours.Select(t => t.ScheduleId).Distinct());
-                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,maxparticipants,agencies(isverified),bookings(status),packages(packageid,days,nights,origincityid,destinationcityid,averagerating,totalreviewscount,packageservices(services(servicename)))";
+                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,maxparticipants,agencies(isverified),bookings(status),packages(packageid,days,nights,difficulty,origincityid,destinationcityid,averagerating,totalreviewscount,packageservices(services(servicename)))";
 
                 var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(enrichUrl, _jsonOptions);
                 var citiesTask = LoadCityLookupAsync();
@@ -113,6 +125,8 @@ namespace Services
                         {
                             tour.Days = pkg.Days;
                             tour.Nights = pkg.Nights;
+                            if (!string.IsNullOrWhiteSpace(pkg.Difficulty))
+                                tour.Difficulty = pkg.Difficulty!;
 
                             if (pkg.OriginCityId.HasValue && cityLookup.TryGetValue(pkg.OriginCityId.Value, out var originName))
                                 tour.OriginCityName = originName;
@@ -148,17 +162,9 @@ namespace Services
         {
             try
             {
-                var rpcTask = _http.PostAsJsonAsync(
+                var response = await _http.PostAsJsonAsync(
                     "rpc/sp_api_marketplace_gettourdetails",
                     new { p_schedule_id = scheduleId });
-                var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(
-                    $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,specialnotes,agencies(isverified),packages(packageid,origincityid,destinationcityid,totalreviewscount)",
-                    _jsonOptions);
-                var citiesTask = LoadCityLookupAsync();
-
-                await Task.WhenAll(rpcTask, metaTask, citiesTask);
-
-                var response = rpcTask.Result;
                 if (!response.IsSuccessStatusCode)
                     return null;
 
@@ -167,17 +173,37 @@ namespace Services
                     return null;
 
                 var info = envelope.TourInfo;
-                var extraMeta = metaTask.Result?.FirstOrDefault();
-                var cityLookup = citiesTask.Result;
+                var originCity = info.OriginCityName ?? string.Empty;
+                var destCity = info.DestinationCityName ?? string.Empty;
+                var reviewsCount = info.ReviewsCount ?? 0;
+                var specialNotes = info.SpecialNotes;
+                var isAgencyVerified = info.IsAgencyVerified ?? true;
+                var difficulty = string.IsNullOrWhiteSpace(info.Difficulty) ? "Moderate" : info.Difficulty!;
 
-                var originCity = string.Empty;
-                var destCity = string.Empty;
-                if (extraMeta?.Packages != null)
+                if (string.IsNullOrWhiteSpace(originCity) && string.IsNullOrWhiteSpace(destCity))
                 {
-                    if (extraMeta.Packages.OriginCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.OriginCityId.Value, out var o))
-                        originCity = o;
-                    if (extraMeta.Packages.DestinationCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.DestinationCityId.Value, out var d))
-                        destCity = d;
+                    var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(
+                        $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,specialnotes,agencies(isverified),packages(packageid,origincityid,destinationcityid,totalreviewscount)",
+                        _jsonOptions);
+                    var citiesTask = LoadCityLookupAsync();
+                    await Task.WhenAll(metaTask, citiesTask);
+
+                    var extraMeta = metaTask.Result?.FirstOrDefault();
+                    var cityLookup = citiesTask.Result;
+
+                    if (extraMeta?.Packages != null)
+                    {
+                        if (extraMeta.Packages.OriginCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.OriginCityId.Value, out var o))
+                            originCity = o;
+                        if (extraMeta.Packages.DestinationCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.DestinationCityId.Value, out var d))
+                            destCity = d;
+                        if (reviewsCount == 0)
+                            reviewsCount = extraMeta.Packages.TotalReviewsCount;
+                    }
+
+                    specialNotes ??= extraMeta?.SpecialNotes;
+                    if (info.IsAgencyVerified == null && extraMeta?.Agencies != null)
+                        isAgencyVerified = extraMeta.Agencies.IsVerified;
                 }
 
                 var images = envelope.Images ?? new List<TourImageModel>();
@@ -203,11 +229,12 @@ namespace Services
                     Days = info.Days,
                     Nights = info.Nights,
                     AverageRating = info.AverageRating,
-                    ReviewsCount = extraMeta?.Packages?.TotalReviewsCount ?? 0,
+                    ReviewsCount = reviewsCount,
                     OriginCityName = originCity,
                     DestinationCityName = destCity,
-                    SpecialNotes = extraMeta?.SpecialNotes,
-                    IsAgencyVerified = extraMeta?.Agencies?.IsVerified ?? true,
+                    SpecialNotes = specialNotes,
+                    IsAgencyVerified = isAgencyVerified,
+                    Difficulty = difficulty,
                     Itinerary = envelope.Itinerary ?? new List<TourItineraryModel>(),
                     Services = envelope.Services?
                         .Select(s => s.ServiceName)
@@ -256,6 +283,7 @@ namespace Services
             public string? PackageId { get; set; }
             public int Days { get; set; }
             public int Nights { get; set; }
+            public string? Difficulty { get; set; }
             public int? OriginCityId { get; set; }
             public int? DestinationCityId { get; set; }
             public decimal AverageRating { get; set; }
@@ -294,6 +322,12 @@ namespace Services
             public int Days { get; set; }
             public int Nights { get; set; }
             public decimal AverageRating { get; set; }
+            public int? ReviewsCount { get; set; }
+            public string? OriginCityName { get; set; }
+            public string? DestinationCityName { get; set; }
+            public string? SpecialNotes { get; set; }
+            public bool? IsAgencyVerified { get; set; }
+            public string? Difficulty { get; set; }
         }
 
         private class ServiceItemDto
