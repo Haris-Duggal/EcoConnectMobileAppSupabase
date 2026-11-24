@@ -35,9 +35,15 @@ namespace Services
 
         public async Task<bool> CreateBookingAsync(BookingRequestModel request)
         {
+            var result = await CreateBookingWithResultAsync(request);
+            return result.Success;
+        }
+
+        public async Task<BookingSubmitResultModel> CreateBookingWithResultAsync(BookingRequestModel request)
+        {
             var user = _authService.CurrentUser;
             if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
-                return false;
+                return new BookingSubmitResultModel { Success = false, ErrorMessage = "Please log in before booking." };
 
             var seatCount = Math.Max(1, request.ParticipantCount);
             var addonIdsCsv = (request.AddonIds != null && request.AddonIds.Count > 0)
@@ -54,6 +60,10 @@ namespace Services
                 ? request.TotalAmount
                 : request.TotalAmount - (perAdditionalSeatAmount * (seatCount - 1));
 
+            bool autoApproved = false;
+            long? conversationId = null;
+            string finalStatus = "Pending";
+
             for (int i = 0; i < seatCount; i++)
             {
                 var payload = new
@@ -61,15 +71,50 @@ namespace Services
                     p_google_user_id = user.GoogleUserId,
                     p_schedule_id = request.ScheduleId,
                     p_total_amount = i == 0 ? firstSeatAmount : perAdditionalSeatAmount,
-                    p_addon_ids = i == 0 ? addonIdsCsv : null
+                    p_addon_ids = i == 0 ? addonIdsCsv : null,
+                    p_trip_code = request.TripCode
                 };
 
-                var response = await _http.PostAsJsonAsync("rpc/sp_api_tourist_createbooking", payload);
+                var response = await _http.PostAsJsonAsync("rpc/sp_api_tourist_createbooking_with_code", payload);
                 if (!response.IsSuccessStatusCode)
-                    return false;
+                {
+                    var errText = await response.Content.ReadAsStringAsync();
+                    return new BookingSubmitResultModel
+                    {
+                        Success = i > 0,
+                        ErrorMessage = string.IsNullOrWhiteSpace(errText) ? "Booking failed." : errText
+                    };
+                }
+
+                try
+                {
+                    var rpcResult = await response.Content.ReadFromJsonAsync<BookingRpcResultDto>(_jsonOptions);
+                    if (rpcResult != null)
+                    {
+                        if (rpcResult.AutoApproved) autoApproved = true;
+                        if (rpcResult.ConversationId.HasValue) conversationId = rpcResult.ConversationId;
+                        if (!string.IsNullOrWhiteSpace(rpcResult.Status)) finalStatus = rpcResult.Status!;
+                    }
+                }
+                catch { }
             }
 
-            return true;
+            return new BookingSubmitResultModel
+            {
+                Success = true,
+                AutoApproved = autoApproved,
+                ConversationId = conversationId,
+                Status = finalStatus
+            };
+        }
+
+        private class BookingRpcResultDto
+        {
+            public long BookingId { get; set; }
+            public string? Status { get; set; }
+            public string? PaymentStatus { get; set; }
+            public bool AutoApproved { get; set; }
+            public long? ConversationId { get; set; }
         }
 
         public async Task<List<BookingResponseModel>> GetMyBookingsAsync(string googleUserId)

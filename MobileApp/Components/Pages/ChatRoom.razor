@@ -218,6 +218,22 @@
             </div>
 
             <div class="overflow-y-auto space-y-2.5 flex-1 pr-1 custom-scrollbar">
+                @if (!string.IsNullOrWhiteSpace(conversation?.TripCode))
+                {
+                    <div class="p-3 rounded-2xl bg-secondary-container/40 border border-secondary/25 flex items-center justify-between gap-2 mb-1">
+                        <div class="min-w-0">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-secondary block">Trip Invite Code</span>
+                            <span class="font-mono text-sm font-extrabold tracking-widest text-primary">@conversation!.TripCode</span>
+                        </div>
+                        <button type="button"
+                                @onclick="CopyChatTripCodeAsync"
+                                class="px-3 py-1.5 rounded-full bg-surface text-primary text-xs font-bold border border-primary/15 flex items-center gap-1 active:scale-95 transition-transform">
+                            <span class="material-symbols-outlined text-[15px]">@(_copiedTripCode ? "check" : "content_copy")</span>
+                            <span>@(_copiedTripCode ? "Copied" : "Copy")</span>
+                        </button>
+                    </div>
+                }
+
                 @foreach (var m in members)
                 {
                     <div class="flex items-center justify-between p-2 rounded-xl bg-surface-container-low border border-outline-variant/10">
@@ -273,6 +289,7 @@
     private System.Threading.CancellationTokenSource? typingCts;
 
     private bool isMembersModalOpen = false;
+    private bool _copiedTripCode = false;
     private bool isProcessing = false;
     private string? chatErrorMessage;
     private bool isLoading = true;
@@ -551,6 +568,21 @@
         {
             isProcessing = false;
         }
+    }
+
+    private async Task CopyChatTripCodeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(conversation?.TripCode)) return;
+        try
+        {
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(conversation.TripCode);
+            _copiedTripCode = true;
+            StateHasChanged();
+            await Task.Delay(2000);
+            _copiedTripCode = false;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch { }
     }
 
     private void GoBack()

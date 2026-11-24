@@ -1,4 +1,6 @@
 @using Models
+@using Models.Booking
+@using Models.Tour
 @using System.Linq
 @using IServices
 @inject HttpClient Http
@@ -16,22 +18,51 @@
         @if (IsBookingSuccess)
         {
             <div class="flex-1 flex flex-col items-center justify-center p-space-xl text-center bg-surface-container-lowest relative z-50" style="padding-top: max(2rem, env(safe-area-inset-top)); padding-bottom: max(2rem, env(safe-area-inset-bottom));">
-                <div class="w-24 h-24 bg-amber-500/15 rounded-full flex items-center justify-center mb-6 shadow-md border-4 border-surface text-amber-600">
-                    <span class="material-symbols-outlined text-[48px]">schedule_send</span>
-                </div>
-                <span class="px-3 py-1 rounded-full bg-amber-500/15 text-amber-800 text-xs font-bold mb-3 border border-amber-500/30">
-                    Pending Agency Approval
-                </span>
-                <h2 class="font-headline-lg text-headline-lg text-primary font-bold mb-2">Booking Request Submitted!</h2>
-                <p class="font-body-md text-body-md text-on-surface-variant mb-4 max-w-sm leading-relaxed">
-                    Your reservation request for <strong>@Details.Title</strong> (@_participantCount @(_participantCount == 1 ? "Traveler" : "Travelers"), total <strong>PKR @CalculateTotal().ToString("N0")</strong>) has been sent to <strong>@Details.AgencyName</strong>.
-                </p>
-                <p class="text-xs text-on-surface-variant/80 bg-surface-container p-3 rounded-2xl max-w-sm mb-8">
-                    Once the organizer confirms your booking, you will automatically be added to the official Expedition Group Chat.
-                </p>
-                <button type="button" @onclick="NavigateToTrips" class="w-full max-w-[280px] bg-primary text-on-primary font-label-lg text-label-lg py-4 rounded-full shadow-md active:scale-95 transition-all duration-150 font-bold">
-                    View My Trips
-                </button>
+                @if (_wasAutoApproved)
+                {
+                    <div class="w-24 h-24 bg-emerald-500/15 rounded-full flex items-center justify-center mb-6 shadow-md border-4 border-surface text-emerald-600">
+                        <span class="material-symbols-outlined text-[48px]">verified</span>
+                    </div>
+                    <span class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-800 text-xs font-bold mb-3 border border-emerald-500/30">
+                        Booking Confirmed!
+                    </span>
+                    <h2 class="font-headline-lg text-headline-lg text-primary font-bold mb-2">You're Going on @Details.Title!</h2>
+                    <p class="font-body-md text-body-md text-on-surface-variant mb-4 max-w-sm leading-relaxed">
+                        Your booking with Trip Code <strong class="font-mono text-primary">@Details.TripCode</strong> (@_participantCount @(_participantCount == 1 ? "Traveler" : "Travelers"), total <strong>PKR @CalculateTotal().ToString("N0")</strong>) was automatically confirmed by <strong>@Details.AgencyName</strong>.
+                    </p>
+                    <p class="text-xs text-emerald-900 bg-emerald-500/10 border border-emerald-500/20 p-3 rounded-2xl max-w-sm mb-8">
+                        You have already been added to the official Expedition Group Chatroom!
+                    </p>
+                    @if (_confirmedConversationId.HasValue && _confirmedConversationId.Value > 0)
+                    {
+                        <button type="button" @onclick="NavigateToConfirmedChat" class="w-full max-w-[280px] bg-primary text-on-primary font-label-lg text-label-lg py-4 rounded-full shadow-md active:scale-95 transition-all duration-150 font-bold mb-3 flex items-center justify-center gap-2">
+                            <span class="material-symbols-outlined text-[20px]">forum</span>
+                            <span>Open Expedition Group Chat</span>
+                        </button>
+                    }
+                    <button type="button" @onclick="NavigateToTrips" class="w-full max-w-[280px] @(_confirmedConversationId.HasValue && _confirmedConversationId.Value > 0 ? "bg-surface-container text-primary border border-primary/15" : "bg-primary text-on-primary shadow-md") font-label-lg text-label-lg py-3.5 rounded-full active:scale-95 transition-all duration-150 font-bold">
+                        View My Trips
+                    </button>
+                }
+                else
+                {
+                    <div class="w-24 h-24 bg-amber-500/15 rounded-full flex items-center justify-center mb-6 shadow-md border-4 border-surface text-amber-600">
+                        <span class="material-symbols-outlined text-[48px]">schedule_send</span>
+                    </div>
+                    <span class="px-3 py-1 rounded-full bg-amber-500/15 text-amber-800 text-xs font-bold mb-3 border border-amber-500/30">
+                        Pending Agency Approval
+                    </span>
+                    <h2 class="font-headline-lg text-headline-lg text-primary font-bold mb-2">Booking Request Submitted!</h2>
+                    <p class="font-body-md text-body-md text-on-surface-variant mb-4 max-w-sm leading-relaxed">
+                        Your reservation request for <strong>@Details.Title</strong> (@_participantCount @(_participantCount == 1 ? "Traveler" : "Travelers"), total <strong>PKR @CalculateTotal().ToString("N0")</strong>) has been sent to <strong>@Details.AgencyName</strong>.
+                    </p>
+                    <p class="text-xs text-on-surface-variant/80 bg-surface-container p-3 rounded-2xl max-w-sm mb-8">
+                        Once the organizer confirms your booking, you will automatically be added to the official Expedition Group Chat.
+                    </p>
+                    <button type="button" @onclick="NavigateToTrips" class="w-full max-w-[280px] bg-primary text-on-primary font-label-lg text-label-lg py-4 rounded-full shadow-md active:scale-95 transition-all duration-150 font-bold">
+                        View My Trips
+                    </button>
+                }
             </div>
         }
         else
@@ -94,18 +125,44 @@
                             <span class="material-symbols-outlined text-sm shrink-0">location_on</span>
                             <span class="truncate">@Details.RouteDisplay</span>
                         </span>
-                        <div class="flex items-center gap-1 bg-surface-container-low px-2.5 py-0.5 rounded-full border border-outline-variant/30 shrink-0">
-                            <span class="material-symbols-outlined text-amber-600 text-sm" style="font-variation-settings: 'FILL' 1;">star</span>
-                            <span class="font-label-md text-label-md text-primary font-bold">@Details.AverageRating.ToString("0.0")</span>
-                            @if (Details.ReviewsCount > 0)
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            @if (Details.IsPrivate)
                             {
-                                <span class="text-[11px] text-on-surface-variant">(@Details.ReviewsCount)</span>
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-bold border border-primary/20">
+                                    <span class="material-symbols-outlined text-[13px]">lock</span>
+                                    <span>Private</span>
+                                </span>
                             }
+                            <div class="flex items-center gap-1 bg-surface-container-low px-2.5 py-0.5 rounded-full border border-outline-variant/30 shrink-0">
+                                <span class="material-symbols-outlined text-amber-600 text-sm" style="font-variation-settings: 'FILL' 1;">star</span>
+                                <span class="font-label-md text-label-md text-primary font-bold">@Details.AverageRating.ToString("0.0")</span>
+                                @if (Details.ReviewsCount > 0)
+                                {
+                                    <span class="text-[11px] text-on-surface-variant">(@Details.ReviewsCount)</span>
+                                }
+                            </div>
                         </div>
                     </div>
                     <h1 class="font-headline-lg text-headline-lg text-primary tracking-tight font-bold">
                         @Details.Title
                     </h1>
+
+                    @if (!string.IsNullOrWhiteSpace(Details.TripCode) && (!Details.IsPrivate || !string.IsNullOrWhiteSpace(EnteredTripCode)))
+                    {
+                        <div class="flex items-center flex-wrap gap-2">
+                            <button type="button"
+                                    @onclick="CopyTripCodeAsync"
+                                    class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container border border-primary/15 text-xs font-bold text-primary active:scale-95 transition-transform">
+                                <span class="material-symbols-outlined text-[15px] text-secondary">confirmation_number</span>
+                                <span>Trip Code: <span class="font-mono tracking-wider">@Details.TripCode</span></span>
+                                <span class="material-symbols-outlined text-[14px] text-on-surface-variant">@(_copiedTripCode ? "check" : "content_copy")</span>
+                            </button>
+                            @if (_copiedTripCode)
+                            {
+                                <span class="text-[11px] font-semibold text-emerald-700">Copied!</span>
+                            }
+                        </div>
+                    }
                     <!-- Agency Tag & Pricing Row -->
                     <div class="flex items-center justify-between pt-1 pb-3 border-b border-outline-variant/20">
                         <div class="flex items-center gap-2 min-w-0">
@@ -180,6 +237,19 @@
                         </div>
                     </div>
                 </div>
+
+                @if (WillAutoApprove)
+                {
+                    <div class="mt-4 p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-start gap-2.5">
+                        <span class="material-symbols-outlined text-emerald-700 text-lg shrink-0 mt-0.5">bolt</span>
+                        <div>
+                            <p class="text-xs font-bold text-emerald-900">Instant Approval Unlocked</p>
+                            <p class="text-xs text-emerald-800/90 mt-0.5 leading-relaxed">
+                                Joining with Trip Code <span class="font-mono font-bold">@Details.TripCode</span> confirms your seat and adds you to the group chat immediately upon booking.
+                            </p>
+                        </div>
+                    </div>
+                }
 
                 @if (!string.IsNullOrWhiteSpace(Details.SpecialNotes))
                 {
@@ -430,9 +500,18 @@
                 </div>
             </div>
 
-            <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-900 leading-relaxed">
-                This sends a reservation request to <strong>@Details.AgencyName</strong>@(_participantCount > 1 ? $" ({_participantCount} individual traveler seats)" : ""). Your booking and group chat access will activate once the agency approves it.
-            </div>
+            @if (WillAutoApprove)
+            {
+                <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-900 leading-relaxed">
+                    <strong>Instant Code Approval:</strong> Joining with code <span class="font-mono font-bold">@Details.TripCode</span> confirms your reservation with <strong>@Details.AgencyName</strong> immediately@(_participantCount > 1 ? $" ({_participantCount} individual traveler seats)" : "") and adds you straight to the Expedition Group Chat.
+                </div>
+            }
+            else
+            {
+                <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-900 leading-relaxed">
+                    This sends a reservation request to <strong>@Details.AgencyName</strong>@(_participantCount > 1 ? $" ({_participantCount} individual traveler seats)" : ""). Your booking and group chat access will activate once the agency approves it.
+                </div>
+            }
 
             <div class="flex gap-2.5">
                 <button type="button" @onclick="() => _isConfirmModalOpen = false" class="flex-1 py-3 rounded-full bg-surface-container text-on-surface font-semibold text-xs active:scale-95 transition-transform">
@@ -447,7 +526,7 @@
                     else
                     {
                         <span class="material-symbols-outlined text-sm">check_circle</span>
-                        <span>Confirm Request</span>
+                        <span>@(WillAutoApprove ? "Confirm & Join Trip" : "Confirm Request")</span>
                     }
                 </button>
             </div>
@@ -479,6 +558,7 @@
     [Parameter] public EventCallback<bool> IsVisibleChanged { get; set; }
     [Parameter] public TourDetailsModel? Details { get; set; }
     [Parameter] public bool ReadOnly { get; set; } = false;
+    [Parameter] public string? EnteredTripCode { get; set; }
 
     [Inject] private IServices.IBookingService BookingService { get; set; } = default!;
 
@@ -490,7 +570,15 @@
     private bool _isConfirmModalOpen = false;
     private bool IsBooking = false;
     private bool IsBookingSuccess = false;
+    private bool _wasAutoApproved = false;
+    private long? _confirmedConversationId;
+    private bool _copiedTripCode = false;
     private string? BookingErrorMessage = null;
+
+    private bool WillAutoApprove =>
+        !string.IsNullOrWhiteSpace(EnteredTripCode) &&
+        Details != null &&
+        Details.AutoApproveWithCode;
 
     protected override void OnParametersSet()
     {
@@ -503,8 +591,26 @@
             _fullscreenImageUrl = null;
             _isConfirmModalOpen = false;
             IsBookingSuccess = false;
+            _wasAutoApproved = false;
+            _confirmedConversationId = null;
+            _copiedTripCode = false;
             BookingErrorMessage = null;
         }
+    }
+
+    private async Task CopyTripCodeAsync()
+    {
+        if (Details == null || string.IsNullOrWhiteSpace(Details.TripCode)) return;
+        try
+        {
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(Details.TripCode);
+            _copiedTripCode = true;
+            StateHasChanged();
+            await Task.Delay(2000);
+            _copiedTripCode = false;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch { }
     }
 
     private void ToggleWishlist()
@@ -524,7 +630,8 @@
                 new Microsoft.Maui.ApplicationModel.DataTransfer.ShareTextRequest
                 {
                     Title = Details.Title,
-                    Text = $"Check out {Details.Title} ({Details.RouteDisplay}) — {Details.Duration}, starting {Details.StartDate:MMM dd, yyyy} from PKR {Details.Price:N0}/person with {Details.AgencyName} on EcoConnect!"
+                    Text = $"Check out {Details.Title} ({Details.RouteDisplay}) — {Details.Duration}, starting {Details.StartDate:MMM dd, yyyy} from PKR {Details.Price:N0}/person with {Details.AgencyName} on EcoConnect!" +
+                           (!string.IsNullOrWhiteSpace(Details.TripCode) ? $" Use Trip Code: {Details.TripCode}" : string.Empty)
                 });
         }
         catch (Exception ex)
@@ -615,11 +722,12 @@
                 TotalAmount = CalculateTotal(),
                 ParticipantCount = _participantCount,
                 BasePricePerPerson = Details.Price,
+                TripCode = EnteredTripCode,
                 AddonIds = SelectedAddons.ToList()
             };
 
-            var success = await BookingService.CreateBookingAsync(request);
-            if (success)
+            var result = await BookingService.CreateBookingWithResultAsync(request);
+            if (result.Success)
             {
                 Details.AvailableSeats = Math.Max(0, Details.AvailableSeats - _participantCount);
                 if (AppState.CachedTours != null)
@@ -628,13 +736,21 @@
                     if (cachedTour != null)
                         cachedTour.SpotsLeft = Details.AvailableSeats;
                 }
+                _wasAutoApproved = result.AutoApproved;
+                _confirmedConversationId = result.ConversationId;
                 AppState.InvalidateBookingsCache();
                 AppState.InvalidateAgencyCache();
+                if (result.AutoApproved)
+                {
+                    AppState.InvalidateChatsCache();
+                }
                 IsBookingSuccess = true;
             }
             else
             {
-                BookingErrorMessage = "Unable to submit booking request. Please verify your connection or try again.";
+                BookingErrorMessage = !string.IsNullOrWhiteSpace(result.ErrorMessage) && result.ErrorMessage.Contains("No seats", StringComparison.OrdinalIgnoreCase)
+                    ? "Sorry, no seats are left for this trip."
+                    : "Unable to submit booking request. Please verify your connection or try again.";
             }
         }
         catch (Exception ex)
@@ -647,6 +763,16 @@
             IsBooking = false;
             StateHasChanged();
         }
+    }
+
+    private async Task NavigateToConfirmedChat()
+    {
+        var convId = _confirmedConversationId;
+        await Close();
+        if (convId.HasValue && convId.Value > 0)
+            Navigation.NavigateTo($"/chat/{convId.Value}");
+        else
+            Navigation.NavigateTo("/messages");
     }
 
     private async Task NavigateToTrips()
@@ -664,6 +790,9 @@
         SelectedAddons.Clear();
         _participantCount = 1;
         IsBookingSuccess = false;
+        _wasAutoApproved = false;
+        _confirmedConversationId = null;
+        _copiedTripCode = false;
         BookingErrorMessage = null;
         await IsVisibleChanged.InvokeAsync(false);
     }
