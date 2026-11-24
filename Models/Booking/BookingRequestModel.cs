@@ -18,6 +18,8 @@ namespace Models.Booking
 
         public decimal BasePricePerPerson { get; set; }
 
+        public string? TripCode { get; set; }
+
         public List<int> AddonIds { get; set; } = new();
     }
 }

@@ -20,6 +20,8 @@ namespace Models.Chat
         public int MemberCount { get; set; }
         public bool IsAdmin { get; set; }
         public bool HasEnded { get; set; }
+        public string? TripCode { get; set; }
+        public bool IsPrivate { get; set; }
 
         public string DisplayDateRange
         {

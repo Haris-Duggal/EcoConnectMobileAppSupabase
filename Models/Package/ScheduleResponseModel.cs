@@ -21,6 +21,9 @@ namespace Models.Package
         public int BookedSeats { get; set; }
         public int AvailableSeats => Math.Max(0, MaxParticipants - BookedSeats);
         public string? SpecialNotes { get; set; }
+        public string TripCode { get; set; } = string.Empty;
+        public bool IsPrivate { get; set; }
+        public bool AutoApproveWithCode { get; set; }
 
         public bool IsCancelled { get; set; }
         public DateTime? CompletedAt { get; set; }

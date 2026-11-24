@@ -85,7 +85,7 @@ namespace Services
             try
             {
                 var scheduleIdsCsv = string.Join(",", tours.Select(t => t.ScheduleId).Distinct());
-                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,maxparticipants,agencies(isverified),bookings(status),packages(packageid,days,nights,difficulty,origincityid,destinationcityid,averagerating,totalreviewscount,packageservices(services(servicename)))";
+                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,tripcode,maxparticipants,agencies(isverified),bookings(status),packages(packageid,days,nights,difficulty,origincityid,destinationcityid,averagerating,totalreviewscount,packageservices(services(servicename)))";
 
                 var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(enrichUrl, _jsonOptions);
                 var citiesTask = LoadCityLookupAsync();
@@ -105,6 +105,9 @@ namespace Services
 
                     if (lookup.TryGetValue(tour.ScheduleId, out var meta))
                     {
+                        if (!string.IsNullOrWhiteSpace(meta.TripCode))
+                            tour.TripCode = meta.TripCode!;
+
                         var activeBookings = meta.Bookings?.Count(b =>
                             !string.Equals(b.Status, "Cancelled", StringComparison.OrdinalIgnoreCase) &&
                             !string.Equals(b.Status, "Rejected", StringComparison.OrdinalIgnoreCase)) ?? 0;
@@ -179,11 +182,14 @@ namespace Services
                 var specialNotes = info.SpecialNotes;
                 var isAgencyVerified = info.IsAgencyVerified ?? true;
                 var difficulty = string.IsNullOrWhiteSpace(info.Difficulty) ? "Moderate" : info.Difficulty!;
+                var tripCode = info.TripCode ?? string.Empty;
+                var isPrivate = info.IsPrivate ?? false;
+                var autoApproveWithCode = info.AutoApproveWithCode ?? false;
 
                 if (string.IsNullOrWhiteSpace(originCity) && string.IsNullOrWhiteSpace(destCity))
                 {
                     var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(
-                        $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,specialnotes,agencies(isverified),packages(packageid,origincityid,destinationcityid,totalreviewscount)",
+                        $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,specialnotes,tripcode,isprivate,autoapprovewithcode,agencies(isverified),packages(packageid,origincityid,destinationcityid,totalreviewscount)",
                         _jsonOptions);
                     var citiesTask = LoadCityLookupAsync();
                     await Task.WhenAll(metaTask, citiesTask);
@@ -202,6 +208,12 @@ namespace Services
                     }
 
                     specialNotes ??= extraMeta?.SpecialNotes;
+                    if (string.IsNullOrWhiteSpace(tripCode) && !string.IsNullOrWhiteSpace(extraMeta?.TripCode))
+                        tripCode = extraMeta!.TripCode!;
+                    if (info.IsPrivate == null && extraMeta != null)
+                        isPrivate = extraMeta.IsPrivate;
+                    if (info.AutoApproveWithCode == null && extraMeta != null)
+                        autoApproveWithCode = extraMeta.AutoApproveWithCode;
                     if (info.IsAgencyVerified == null && extraMeta?.Agencies != null)
                         isAgencyVerified = extraMeta.Agencies.IsVerified;
                 }
@@ -235,6 +247,9 @@ namespace Services
                     SpecialNotes = specialNotes,
                     IsAgencyVerified = isAgencyVerified,
                     Difficulty = difficulty,
+                    TripCode = tripCode,
+                    IsPrivate = isPrivate,
+                    AutoApproveWithCode = autoApproveWithCode,
                     Itinerary = envelope.Itinerary ?? new List<TourItineraryModel>(),
                     Services = envelope.Services?
                         .Select(s => s.ServiceName)
@@ -252,6 +267,46 @@ namespace Services
             }
         }
 
+        public async Task<TripCodeLookupResultModel> LookupTourByCodeAsync(string tripCode)
+        {
+            if (string.IsNullOrWhiteSpace(tripCode))
+            {
+                return new TripCodeLookupResultModel
+                {
+                    Found = false,
+                    CanOpen = false,
+                    StatusReason = "EMPTY",
+                    Message = "Please enter a trip code."
+                };
+            }
+
+            try
+            {
+                var response = await _http.PostAsJsonAsync(
+                    "rpc/sp_api_marketplace_lookup_tripcode",
+                    new { p_trip_code = tripCode.Trim() });
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var result = await response.Content.ReadFromJsonAsync<TripCodeLookupResultModel>(_jsonOptions);
+                    if (result != null)
+                        return result;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error looking up trip code {tripCode}: {ex.Message}");
+            }
+
+            return new TripCodeLookupResultModel
+            {
+                Found = false,
+                CanOpen = false,
+                StatusReason = "ERROR",
+                Message = "Unable to verify this trip code right now. Please check your internet connection."
+            };
+        }
+
         private class CityLookupDto
         {
             public int CityId { get; set; }
@@ -263,6 +318,9 @@ namespace Services
             public int ScheduleId { get; set; }
             public int MaxParticipants { get; set; }
             public string? SpecialNotes { get; set; }
+            public string? TripCode { get; set; }
+            public bool IsPrivate { get; set; }
+            public bool AutoApproveWithCode { get; set; }
             public AgencyVerifiedDto? Agencies { get; set; }
             public List<BookingStatusDto>? Bookings { get; set; }
             public PackageEnrichDto? Packages { get; set; }
@@ -328,6 +386,9 @@ namespace Services
             public string? SpecialNotes { get; set; }
             public bool? IsAgencyVerified { get; set; }
             public string? Difficulty { get; set; }
+            public string? TripCode { get; set; }
+            public bool? IsPrivate { get; set; }
+            public bool? AutoApproveWithCode { get; set; }
         }
 
         private class ServiceItemDto

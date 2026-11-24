@@ -50,7 +50,7 @@ namespace Services
                 }
                 catch { }
 
-                var url = "conversations?select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)&order=createdat.desc";
+                var url = "conversations?select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,tripcode,isprivate,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)&order=createdat.desc";
                 var rows = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions) ?? new List<ConversationJoinedRow>();
 
                 var matchingRows = new List<ConversationJoinedRow>();
@@ -124,6 +124,19 @@ namespace Services
                             conv.AgencyUserId ??= string.Empty;
                             conv.Status = string.IsNullOrWhiteSpace(conv.Status) ? "Active" : conv.Status;
                             conv.PackageId ??= string.Empty;
+                            try
+                            {
+                                var codeRows = await _http.GetFromJsonAsync<List<ScheduleCodeMetaDto>>(
+                                    $"packageschedules?scheduleid=eq.{scheduleId}&select=tripcode,isprivate",
+                                    _jsonOptions);
+                                var meta = codeRows?.FirstOrDefault();
+                                if (meta != null)
+                                {
+                                    conv.TripCode = meta.TripCode;
+                                    conv.IsPrivate = meta.IsPrivate;
+                                }
+                            }
+                            catch { }
                             return conv;
                         }
                     }
@@ -133,7 +146,7 @@ namespace Services
                     Console.WriteLine($"RPC sp_api_chat_getorcreatetripgroup failed, falling back to REST: {rpcEx.Message}");
                 }
 
-                var url = $"conversations?scheduleid=eq.{scheduleId}&select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)";
+                var url = $"conversations?scheduleid=eq.{scheduleId}&select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,tripcode,isprivate,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)";
                 var existing = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions);
                 if (existing != null && existing.Count > 0)
                 {
@@ -477,7 +490,9 @@ namespace Services
                 PackageId = sched?.PackageId ?? string.Empty,
                 MemberCount = r.ConversationMembers?.Count ?? 0,
                 IsAdmin = isAdmin,
-                HasEnded = hasEnded
+                HasEnded = hasEnded,
+                TripCode = sched?.TripCode,
+                IsPrivate = sched?.IsPrivate ?? false
             };
         }
 
@@ -504,6 +519,8 @@ namespace Services
             public TimeSpan? StartTime { get; set; }
             public bool IsCancelled { get; set; }
             public DateTime? CompletedAt { get; set; }
+            public string? TripCode { get; set; }
+            public bool IsPrivate { get; set; }
             public ConversationPackageDto? Packages { get; set; }
             public ConversationAgencyDto? Agencies { get; set; }
         }
@@ -574,6 +591,12 @@ namespace Services
         private class ConfirmedBookingUserDto
         {
             public string? GoogleUserId { get; set; }
+        }
+
+        private class ScheduleCodeMetaDto
+        {
+            public string? TripCode { get; set; }
+            public bool IsPrivate { get; set; }
         }
     }
 }

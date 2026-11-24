@@ -26,6 +26,19 @@
         </div>
     </div>
 
+    @if (!string.IsNullOrWhiteSpace(_actionMessage))
+    {
+        <div class="mb-3 p-3 rounded-2xl flex items-center justify-between gap-2 shadow-xs animate-fade-in @(_isActionSuccess ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-900" : "bg-error/10 border border-error/25 text-error")">
+            <div class="flex items-center gap-2 text-xs font-semibold">
+                <span class="material-symbols-outlined text-base">@(_isActionSuccess ? "check_circle" : "error")</span>
+                <span>@_actionMessage</span>
+            </div>
+            <button type="button" @onclick="() => _actionMessage = null" class="opacity-70 hover:opacity-100">
+                <span class="material-symbols-outlined text-sm">close</span>
+            </button>
+        </div>
+    }
+
     @if (_isLoading)
     {
         <div class="flex justify-center my-8">
@@ -73,6 +86,73 @@
                                 "@schedule.SpecialNotes"
                             </div>
                         }
+
+                        <!-- Trip Code & Invite Access Panel -->
+                        <div class="mt-2.5 p-3 rounded-xl bg-surface-container-lowest border border-primary/15 space-y-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="min-w-0">
+                                    <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Trip Invite Code</span>
+                                    <div class="flex items-center gap-1.5 mt-0.5">
+                                        <span class="font-mono text-base font-extrabold tracking-widest text-primary">@(string.IsNullOrWhiteSpace(schedule.TripCode) ? "—" : schedule.TripCode)</span>
+                                        @if (schedule.IsPrivate)
+                                        {
+                                            <span class="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-bold">Private</span>
+                                        }
+                                        @if (schedule.AutoApproveWithCode)
+                                        {
+                                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 text-[10px] font-bold">Auto-Approve</span>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <button type="button"
+                                            @onclick="() => CopyCodeAsync(schedule)"
+                                            title="Copy code"
+                                            class="w-8 h-8 rounded-lg bg-surface-container text-primary flex items-center justify-center border border-outline-variant/30 active:scale-90">
+                                        <span class="material-symbols-outlined text-[16px]">@(_copiedScheduleId == schedule.ScheduleId ? "check" : "content_copy")</span>
+                                    </button>
+                                    <button type="button"
+                                            @onclick="() => ShareCodeAsync(schedule)"
+                                            title="Share invite"
+                                            class="w-8 h-8 rounded-lg bg-surface-container text-primary flex items-center justify-center border border-outline-variant/30 active:scale-90">
+                                        <span class="material-symbols-outlined text-[16px]">share</span>
+                                    </button>
+                                    @if (!schedule.IsCancelled)
+                                    {
+                                        <button type="button"
+                                                @onclick="() => RegenerateCodeAsync(schedule)"
+                                                disabled="@(_busyScheduleId == schedule.ScheduleId)"
+                                                title="Generate new code"
+                                                class="w-8 h-8 rounded-lg bg-surface-container text-primary flex items-center justify-center border border-outline-variant/30 active:scale-90 disabled:opacity-40">
+                                            <span class="material-symbols-outlined text-[16px] @(_busyScheduleId == schedule.ScheduleId ? "animate-spin" : "")">autorenew</span>
+                                        </button>
+                                    }
+                                </div>
+                            </div>
+
+                            @if (!schedule.IsCancelled)
+                            {
+                                <div class="grid grid-cols-1 gap-1.5 pt-2 border-t border-outline-variant/20 text-xs">
+                                    <label class="flex items-center justify-between gap-2 cursor-pointer py-0.5">
+                                        <span class="text-on-surface-variant font-medium">Private trip (code-only, hidden from Marketplace)</span>
+                                        <input type="checkbox"
+                                               class="w-4 h-4 accent-primary rounded"
+                                               checked="@schedule.IsPrivate"
+                                               disabled="@(_busyScheduleId == schedule.ScheduleId)"
+                                               @onchange="e => ToggleAccessSettingAsync(schedule, (bool)(e.Value ?? false), schedule.AutoApproveWithCode)" />
+                                    </label>
+                                    <label class="flex items-center justify-between gap-2 cursor-pointer py-0.5">
+                                        <span class="text-on-surface-variant font-medium">Auto-approve bookings made with code</span>
+                                        <input type="checkbox"
+                                               class="w-4 h-4 accent-primary rounded"
+                                               checked="@schedule.AutoApproveWithCode"
+                                               disabled="@(_busyScheduleId == schedule.ScheduleId)"
+                                               @onchange="e => ToggleAccessSettingAsync(schedule, schedule.IsPrivate, (bool)(e.Value ?? false))" />
+                                    </label>
+                                </div>
+                            }
+                        </div>
+
                         @if (!schedule.IsCancelled)
                         {
                             <div class="mt-3 pt-2 border-t border-outline-variant/20 flex justify-end">
@@ -102,6 +182,11 @@
 
     private List<ScheduleResponseModel> _schedules = new();
     private bool _isLoading = true;
+    private string _agencyId = string.Empty;
+    private int? _busyScheduleId;
+    private int? _copiedScheduleId;
+    private string? _actionMessage;
+    private bool _isActionSuccess = true;
 
     protected override async Task OnInitializedAsync()
     {
@@ -145,12 +230,103 @@
 
         if (!string.IsNullOrEmpty(agencyId))
         {
+            _agencyId = agencyId;
             var allSchedules = await ScheduleService.GetAgencySchedulesAsync(agencyId);
             _schedules = allSchedules.Where(s => s.PackageId == PackageId).OrderBy(s => s.StartDate).ToList();
             AppState.CachedAgencySchedules[PackageId] = _schedules;
         }
 
         _isLoading = false;
+    }
+
+    private async Task CopyCodeAsync(ScheduleResponseModel schedule)
+    {
+        if (string.IsNullOrWhiteSpace(schedule.TripCode)) return;
+        try
+        {
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(schedule.TripCode);
+            _copiedScheduleId = schedule.ScheduleId;
+            _isActionSuccess = true;
+            _actionMessage = $"Trip Code {schedule.TripCode} copied to clipboard.";
+            StateHasChanged();
+            await Task.Delay(2000);
+            _copiedScheduleId = null;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch { }
+    }
+
+    private async Task ShareCodeAsync(ScheduleResponseModel schedule)
+    {
+        if (string.IsNullOrWhiteSpace(schedule.TripCode)) return;
+        try
+        {
+            var title = string.IsNullOrWhiteSpace(schedule.PackageTitle) ? "our upcoming trip" : schedule.PackageTitle;
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Share.Default.RequestAsync(
+                new Microsoft.Maui.ApplicationModel.DataTransfer.ShareTextRequest
+                {
+                    Title = $"Join {title}",
+                    Text = $"Join {title} departing {schedule.StartDate:MMM dd, yyyy} on EcoConnect! Open Marketplace -> Join with Code and enter: {schedule.TripCode}"
+                });
+        }
+        catch { }
+    }
+
+    private async Task RegenerateCodeAsync(ScheduleResponseModel schedule)
+    {
+        if (string.IsNullOrWhiteSpace(_agencyId) || _busyScheduleId == schedule.ScheduleId) return;
+        _busyScheduleId = schedule.ScheduleId;
+        _actionMessage = null;
+        try
+        {
+            var newCode = await ScheduleService.RegenerateTripCodeAsync(schedule.ScheduleId, _agencyId);
+            if (!string.IsNullOrWhiteSpace(newCode))
+            {
+                schedule.TripCode = newCode!;
+                _isActionSuccess = true;
+                _actionMessage = $"Generated new Trip Code: {newCode}";
+                AppState.InvalidateToursCache();
+                AppState.InvalidateChatsCache();
+            }
+            else
+            {
+                _isActionSuccess = false;
+                _actionMessage = "Could not regenerate trip code. Please try again.";
+            }
+        }
+        finally
+        {
+            _busyScheduleId = null;
+        }
+    }
+
+    private async Task ToggleAccessSettingAsync(ScheduleResponseModel schedule, bool isPrivate, bool autoApproveWithCode)
+    {
+        if (string.IsNullOrWhiteSpace(_agencyId) || _busyScheduleId == schedule.ScheduleId) return;
+        _busyScheduleId = schedule.ScheduleId;
+        _actionMessage = null;
+        try
+        {
+            var ok = await ScheduleService.UpdateScheduleAccessAsync(schedule.ScheduleId, _agencyId, isPrivate, autoApproveWithCode);
+            if (ok)
+            {
+                schedule.IsPrivate = isPrivate;
+                schedule.AutoApproveWithCode = autoApproveWithCode;
+                _isActionSuccess = true;
+                _actionMessage = $"Updated access settings for {schedule.TripCode}.";
+                AppState.InvalidateToursCache();
+                AppState.InvalidateChatsCache();
+            }
+            else
+            {
+                _isActionSuccess = false;
+                _actionMessage = "Failed to update access settings. Please try again.";
+            }
+        }
+        finally
+        {
+            _busyScheduleId = null;
+        }
     }
 
     private void GoBack()

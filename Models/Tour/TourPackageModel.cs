@@ -28,6 +28,7 @@ namespace Models.Tour
         public int Nights { get; set; }
         public string OriginCityName { get; set; } = string.Empty;
         public string DestinationCityName { get; set; } = string.Empty;
+        public string TripCode { get; set; } = string.Empty;
 
         public string GuideInitials 
         { 
