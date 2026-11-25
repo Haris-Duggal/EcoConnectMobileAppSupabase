@@ -1,11 +1,20 @@
 @using MobileApp.Services
 @inject NavigationManager Navigation
+@inject AppStateService AppState
+@implements IDisposable
 
 <nav class="w-full shrink-0 flex justify-around items-center px-2 pt-2 bg-[#f4f7f2]/95 backdrop-blur-md shadow-[0_-4px_25px_rgba(30,59,47,0.06)] border-t border-[#8BA888]/25" style="padding-bottom: max(0.5rem, env(safe-area-inset-bottom));">
     @if (Mode == AppMode.Tourist)
     {
         <NavTab Icon="home" Label="Home" Href="/home" />
         <NavTab Icon="chat_bubble" Label="Group Chats" Href="/messages" />
+        <button type="button"
+                @onclick="() => AppState.OpenJoinCodeModal()"
+                aria-label="Join trip with code"
+                class="flex flex-col items-center justify-center no-underline @(AppState.IsJoinCodeModalOpen ? "text-primary-container bg-secondary-fixed/40" : "text-on-surface-variant/80 hover:text-primary") font-label-sm text-label-sm active:scale-95 transition-transform duration-150 py-1 px-2.5 rounded-full">
+            <span class="material-symbols-outlined text-2xl select-none" style="@(AppState.IsJoinCodeModalOpen ? "font-variation-settings: 'FILL' 1;" : "")">add_box</span>
+            <span class="mt-0.5 text-[11px] @(AppState.IsJoinCodeModalOpen ? "font-bold" : "")">Join</span>
+        </button>
         <NavTab Icon="storefront" Label="Marketplace" Href="/market" />
     }
     else
@@ -19,4 +28,19 @@
 
 @code {
     [Parameter] public AppMode Mode { get; set; }
+
+    protected override void OnInitialized()
+    {
+        AppState.OnJoinCodeModalChanged += HandleJoinModalChanged;
+    }
+
+    private void HandleJoinModalChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        AppState.OnJoinCodeModalChanged -= HandleJoinModalChanged;
+    }
 }

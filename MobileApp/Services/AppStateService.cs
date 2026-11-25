@@ -39,11 +39,15 @@ namespace MobileApp.Services
         public string? AgencyLogoUrl { get; set; }
         public string? UserDisplayName { get; set; }
 
+        public bool IsJoinCodeModalOpen { get; private set; }
+        public string? JoinCodePrefill { get; private set; }
+
         public event Action? OnModeChanged;
         public event Action? OnProfileMenuClicked;
         public event Action? OnCreatePostClicked;
         public event Action? OnUserDataUpdated;
         public event Action? OnFavoritesChanged;
+        public event Action? OnJoinCodeModalChanged;
         public event Func<Task>? OnRefreshRequested;
 
         // ── Page Data Caches (prevent reload on simple tab navigation) ──
@@ -219,6 +223,20 @@ namespace MobileApp.Services
         public void TriggerCreatePostClick()
         {
             OnCreatePostClicked?.Invoke();
+        }
+
+        public void OpenJoinCodeModal(string? prefillCode = null)
+        {
+            JoinCodePrefill = prefillCode;
+            IsJoinCodeModalOpen = true;
+            OnJoinCodeModalChanged?.Invoke();
+        }
+
+        public void CloseJoinCodeModal()
+        {
+            IsJoinCodeModalOpen = false;
+            JoinCodePrefill = null;
+            OnJoinCodeModalChanged?.Invoke();
         }
 
         public void SetTouristInfo(string? avatarUrl, string? displayName)
