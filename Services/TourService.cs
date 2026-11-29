@@ -40,7 +40,6 @@ namespace Services
                             tour.CoverImage ??= string.Empty;
                             tour.AgencyName ??= string.Empty;
                             tour.Title ??= string.Empty;
-                            tour.Difficulty = string.IsNullOrWhiteSpace(tour.Difficulty) ? "Moderate" : tour.Difficulty;
                             tour.IncludedFeature = string.IsNullOrWhiteSpace(tour.IncludedFeature) ? "Guided Tour" : tour.IncludedFeature;
                         }
 
@@ -85,7 +84,7 @@ namespace Services
             try
             {
                 var scheduleIdsCsv = string.Join(",", tours.Select(t => t.ScheduleId).Distinct());
-                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,tripcode,maxparticipants,agencies(isverified),bookings(status),packages(packageid,days,nights,difficulty,origincityid,destinationcityid,averagerating,totalreviewscount,packageservices(services(servicename)))";
+                var enrichUrl = $"packageschedules?scheduleid=in.({scheduleIdsCsv})&select=scheduleid,tripcode,maxparticipants,agencies(isverified),bookings(status),packages(packageid,days,nights,origincityid,destinationcityid,averagerating,totalreviewscount,packageservices(services(servicename)))";
 
                 var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(enrichUrl, _jsonOptions);
                 var citiesTask = LoadCityLookupAsync();
@@ -128,8 +127,6 @@ namespace Services
                         {
                             tour.Days = pkg.Days;
                             tour.Nights = pkg.Nights;
-                            if (!string.IsNullOrWhiteSpace(pkg.Difficulty))
-                                tour.Difficulty = pkg.Difficulty!;
 
                             if (pkg.OriginCityId.HasValue && cityLookup.TryGetValue(pkg.OriginCityId.Value, out var originName))
                                 tour.OriginCityName = originName;
@@ -181,7 +178,6 @@ namespace Services
                 var reviewsCount = info.ReviewsCount ?? 0;
                 var specialNotes = info.SpecialNotes;
                 var isAgencyVerified = info.IsAgencyVerified ?? true;
-                var difficulty = string.IsNullOrWhiteSpace(info.Difficulty) ? "Moderate" : info.Difficulty!;
                 var tripCode = info.TripCode ?? string.Empty;
                 var isPrivate = info.IsPrivate ?? false;
                 var autoApproveWithCode = info.AutoApproveWithCode ?? false;
@@ -246,7 +242,6 @@ namespace Services
                     DestinationCityName = destCity,
                     SpecialNotes = specialNotes,
                     IsAgencyVerified = isAgencyVerified,
-                    Difficulty = difficulty,
                     TripCode = tripCode,
                     IsPrivate = isPrivate,
                     AutoApproveWithCode = autoApproveWithCode,
@@ -341,7 +336,6 @@ namespace Services
             public string? PackageId { get; set; }
             public int Days { get; set; }
             public int Nights { get; set; }
-            public string? Difficulty { get; set; }
             public int? OriginCityId { get; set; }
             public int? DestinationCityId { get; set; }
             public decimal AverageRating { get; set; }
@@ -385,7 +379,6 @@ namespace Services
             public string? DestinationCityName { get; set; }
             public string? SpecialNotes { get; set; }
             public bool? IsAgencyVerified { get; set; }
-            public string? Difficulty { get; set; }
             public string? TripCode { get; set; }
             public bool? IsPrivate { get; set; }
             public bool? AutoApproveWithCode { get; set; }

@@ -18,7 +18,6 @@ namespace Models.Tour
 
         public double Rating { get; set; } = 4.8;
         public int ReviewsCount { get; set; } = 25;
-        public string Difficulty { get; set; } = "Moderate";
         public string IncludedFeature { get; set; } = "Guided Tour";
         public string IncludedFeatureIcon { get; set; } = "landscape";
         public bool IsGuideVerified { get; set; } = true;
@@ -29,6 +28,9 @@ namespace Models.Tour
         public string OriginCityName { get; set; } = string.Empty;
         public string DestinationCityName { get; set; } = string.Empty;
         public string TripCode { get; set; } = string.Empty;
+        public List<TourScheduleOptionModel> UpcomingSchedules { get; set; } = new();
+
+        public int AdditionalSchedulesCount => Math.Max(0, UpcomingSchedules.Count - 1);
 
         public string GuideInitials 
         { 
@@ -94,5 +96,118 @@ namespace Models.Tour
                 return origin!.Trim();
             return fallback;
         }
+
+        public static List<TourPackageModel> GroupSchedulesByPackage(
+            IEnumerable<TourPackageModel> allSchedules,
+            IEnumerable<TourPackageModel>? filteredSchedules = null)
+        {
+            static string GetPackageKey(TourPackageModel s) =>
+                !string.IsNullOrWhiteSpace(s.PackageId) ? s.PackageId.Trim() : $"sched_{s.ScheduleId}";
+
+            var allList = allSchedules.ToList();
+            var schedulesByPackage = allList
+                .GroupBy(GetPackageKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.GroupBy(x => x.ScheduleId)
+                          .Select(sg => sg.First())
+                          .OrderBy(x => x.StartDate)
+                          .ThenBy(x => x.StartTime)
+                          .ThenBy(x => x.ScheduleId)
+                          .Select(x => new TourScheduleOptionModel
+                          {
+                              ScheduleId = x.ScheduleId,
+                              StartDate = x.StartDate,
+                              StartTime = x.StartTime,
+                              EndDate = x.EndDate,
+                              SpotsLeft = x.SpotsLeft,
+                              MaxParticipants = x.MaxParticipants,
+                              Price = x.Price,
+                              TripCode = x.TripCode
+                          })
+                          .ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            var targetList = (filteredSchedules ?? allList).ToList();
+            var grouped = new List<TourPackageModel>();
+
+            foreach (var grp in targetList.GroupBy(GetPackageKey, StringComparer.OrdinalIgnoreCase))
+            {
+                var rep = grp
+                    .OrderBy(s => s.SpotsLeft <= 0 ? 1 : 0)
+                    .ThenBy(s => s.StartDate)
+                    .ThenBy(s => s.StartTime)
+                    .ThenBy(s => s.ScheduleId)
+                    .First();
+
+                var allOptions = schedulesByPackage.TryGetValue(grp.Key, out var opts)
+                    ? opts.Select(o => new TourScheduleOptionModel
+                    {
+                        ScheduleId = o.ScheduleId,
+                        StartDate = o.StartDate,
+                        StartTime = o.StartTime,
+                        EndDate = o.EndDate,
+                        SpotsLeft = o.SpotsLeft,
+                        MaxParticipants = o.MaxParticipants,
+                        Price = o.Price,
+                        TripCode = o.TripCode
+                    }).ToList()
+                    : new List<TourScheduleOptionModel>();
+
+                grouped.Add(new TourPackageModel
+                {
+                    ScheduleId = rep.ScheduleId,
+                    PackageId = rep.PackageId,
+                    Title = rep.Title,
+                    Price = rep.Price,
+                    CoverImage = rep.CoverImage,
+                    StartDate = rep.StartDate,
+                    StartTime = rep.StartTime,
+                    EndDate = rep.EndDate,
+                    AgencyName = rep.AgencyName,
+                    Rating = rep.Rating,
+                    ReviewsCount = rep.ReviewsCount,
+                    IncludedFeature = rep.IncludedFeature,
+                    IncludedFeatureIcon = rep.IncludedFeatureIcon,
+                    IsGuideVerified = rep.IsGuideVerified,
+                    SpotsLeft = rep.SpotsLeft,
+                    MaxParticipants = rep.MaxParticipants,
+                    Days = rep.Days,
+                    Nights = rep.Nights,
+                    OriginCityName = rep.OriginCityName,
+                    DestinationCityName = rep.DestinationCityName,
+                    TripCode = rep.TripCode,
+                    UpcomingSchedules = allOptions
+                });
+            }
+
+            return grouped;
+        }
+    }
+
+    public class TourScheduleOptionModel
+    {
+        public int ScheduleId { get; set; }
+        public DateTime StartDate { get; set; }
+        public TimeSpan StartTime { get; set; }
+        public DateTime EndDate { get; set; }
+        public int SpotsLeft { get; set; }
+        public int MaxParticipants { get; set; }
+        public decimal Price { get; set; }
+        public string TripCode { get; set; } = string.Empty;
+
+        public string ShortDateRangeLabel(int effectiveDays)
+        {
+            if (StartDate == default) return "Dates TBA";
+            var computedEnd = EndDate > StartDate ? EndDate : StartDate.AddDays(Math.Max(0, effectiveDays - 1));
+            if (computedEnd.Date <= StartDate.Date)
+                return StartDate.ToString("MMM dd");
+            return $"{StartDate:MMM dd} – {computedEnd:MMM dd}";
+        }
+
+        public string DayAndTimeLabel =>
+            StartDate == default
+                ? DateTime.Today.Add(StartTime).ToString("hh:mm tt")
+                : $"{StartDate:ddd} • {DateTime.Today.Add(StartTime):hh:mm tt}";
     }
 }

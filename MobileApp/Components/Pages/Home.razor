@@ -5,6 +5,7 @@
 @inject IAuthService AuthService
 @inject MobileApp.Services.AppStateService AppState
 @inject HttpClient Http
+@inject IJSRuntime JSRuntime
 @implements IDisposable
 
 <PageTitle>EcoConnect - Home Feed</PageTitle>
@@ -14,13 +15,51 @@
     
     @if (IsLoading)
     {
-        <div class="flex items-center justify-center p-8">
-            <span class="material-symbols-outlined animate-spin text-primary text-3xl">refresh</span>
+        <!-- Polished Shimmer Skeleton (Stories + Feed Cards) -->
+        <div class="flex flex-col gap-4 pt-1 animate-fade-in" aria-busy="true" aria-label="Loading home feed">
+            <!-- Story Carousel Skeleton -->
+            <div class="flex flex-col gap-2">
+                <div class="px-screen-edge-mobile">
+                    <div class="h-4 w-24 rounded-full eco-shimmer"></div>
+                </div>
+                <div class="flex gap-space-md overflow-hidden px-screen-edge-mobile py-2">
+                    @for (int s = 0; s < 5; s++)
+                    {
+                        <div class="flex flex-col items-center gap-2 shrink-0">
+                            <div class="w-16 h-16 rounded-full eco-shimmer"></div>
+                            <div class="h-2.5 w-12 rounded-full eco-shimmer"></div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <!-- Post Card Skeletons -->
+            @for (int p = 0; p < 2; p++)
+            {
+                <div class="w-full bg-surface border-b border-surface-variant/35 pb-4 mb-1">
+                    <div class="px-3.5 py-2.5 flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-full eco-shimmer shrink-0"></div>
+                        <div class="flex flex-col gap-1.5 flex-1">
+                            <div class="h-3.5 w-36 rounded-full eco-shimmer"></div>
+                            <div class="h-2.5 w-24 rounded-full eco-shimmer"></div>
+                        </div>
+                    </div>
+                    <div class="w-full aspect-[3/4] eco-shimmer" style="aspect-ratio: 3/4;"></div>
+                    <div class="px-3.5 pt-3 flex flex-col gap-2">
+                        <div class="flex gap-3">
+                            <div class="w-7 h-7 rounded-full eco-shimmer"></div>
+                            <div class="w-7 h-7 rounded-full eco-shimmer"></div>
+                        </div>
+                        <div class="h-3 w-4/5 rounded-full eco-shimmer"></div>
+                        <div class="h-3 w-3/5 rounded-full eco-shimmer"></div>
+                    </div>
+                </div>
+            }
         </div>
     }
     else if (!string.IsNullOrEmpty(LoadErrorMessage))
     {
-        <div class="mx-4 my-6 bg-surface-container-lowest rounded-2xl p-8 border border-error/20 text-center shadow-xs flex flex-col items-center gap-3">
+        <div class="mx-4 my-6 bg-surface-container-lowest rounded-2xl p-8 border border-error/20 text-center shadow-xs flex flex-col items-center gap-3 eco-feed-enter">
             <span class="material-symbols-outlined text-error text-4xl">cloud_off</span>
             <p class="text-error font-medium text-sm">@LoadErrorMessage</p>
             <button type="button" @onclick="() => LoadDataAsync(true)" class="px-5 py-2.5 rounded-full bg-primary text-on-primary text-label-md font-bold shadow-md active:scale-95 transition-all">
@@ -30,25 +69,27 @@
     }
     else
     {
-        <StoryCarousel Stories="Stories" OnStoryClicked="HandleStoryClicked" />
+        <div class="eco-feed-enter">
+            <StoryCarousel Stories="Stories" OnStoryClicked="HandleStoryClicked" />
 
-        @if (Timeline.Count == 0)
-        {
-            <div class="mx-4 my-6 bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/30 text-center shadow-xs flex flex-col items-center gap-2">
-                <span class="material-symbols-outlined text-outline text-4xl">photo_library</span>
-                <p class="text-on-surface-variant text-sm font-medium">No community updates yet.</p>
-                <p class="text-xs text-on-surface-variant/75">Check back soon for expedition photos and stories from eco-agencies.</p>
-            </div>
-        }
-        else
-        {
-            <section class="flex flex-col w-full pt-1">
-                @foreach (var post in Timeline)
-                {
-                    <PostCard Post="post" OnLikeToggle="HandleLikeToggle" />
-                }
-            </section>
-        }
+            @if (Timeline.Count == 0)
+            {
+                <div class="mx-4 my-6 bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/30 text-center shadow-xs flex flex-col items-center gap-2">
+                    <span class="material-symbols-outlined text-outline text-4xl">photo_library</span>
+                    <p class="text-on-surface-variant text-sm font-medium">No community updates yet.</p>
+                    <p class="text-xs text-on-surface-variant/75">Check back soon for expedition photos and stories from eco-agencies.</p>
+                </div>
+            }
+            else
+            {
+                <section class="flex flex-col w-full pt-1">
+                    @foreach (var post in Timeline)
+                    {
+                        <PostCard Post="post" OnLikeToggle="HandleLikeToggle" />
+                    }
+                </section>
+            }
+        </div>
     }
 </div>
 
@@ -105,11 +146,25 @@
     private bool IsLoading = true;
     private string? LoadErrorMessage = null;
     private StoryModel? SelectedStory = null;
+    private bool _splashDismissed = false;
 
     protected override async Task OnInitializedAsync()
     {
         AppState.OnRefreshRequested += HandlePullRefreshAsync;
         await LoadDataAsync(forceRefresh: false);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!IsLoading && !_splashDismissed)
+        {
+            _splashDismissed = true;
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("ecoSplash.hide");
+            }
+            catch { }
+        }
     }
 
     private async Task HandlePullRefreshAsync()

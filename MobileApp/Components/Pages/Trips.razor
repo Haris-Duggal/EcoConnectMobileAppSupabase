@@ -261,7 +261,7 @@ else
             <div class="space-y-space-sm">
                 @if (_suggestedTours != null && _suggestedTours.Any())
                 {
-                    @foreach (var tour in _suggestedTours.Take(3))
+                    @foreach (var tour in TourPackageModel.GroupSchedulesByPackage(_suggestedTours).Take(3))
                     {
                         <div class="bg-surface-container-lowest rounded-[20px] p-space-sm flex items-center gap-space-sm border border-outline-variant/30 shadow-sm cursor-pointer active:scale-[0.99] transition-transform"
                              @onclick="() => OpenSuggestedTourAsync(tour)">
@@ -319,6 +319,7 @@ else
 
 <MobileApp.Components.Shared.TourDetailsModal @bind-IsVisible="_isDetailsModalVisible"
                                               Details="_selectedTourDetails"
+                                              AvailableSchedules="_selectedAvailableSchedules"
                                               ReadOnly="_isDetailsReadOnly" />
 
 @code {
@@ -330,6 +331,7 @@ else
     private bool _isDetailsModalVisible = false;
     private bool _isDetailsReadOnly = false;
     private TourDetailsModel? _selectedTourDetails;
+    private List<TourScheduleOptionModel>? _selectedAvailableSchedules;
     private string? _errorMessage = null;
     private string? _itineraryError = null;
     private string? _infoBanner = null;
@@ -422,11 +424,17 @@ else
         string.Equals(status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase);
 
-    private Task OpenItineraryAsync(BookingResponseModel trip) =>
-        OpenScheduleDetailsAsync(trip.ScheduleId, readOnly: true, "No schedule found for this trip.");
+    private Task OpenItineraryAsync(BookingResponseModel trip)
+    {
+        _selectedAvailableSchedules = null;
+        return OpenScheduleDetailsAsync(trip.ScheduleId, readOnly: true, "No schedule found for this trip.");
+    }
 
-    private Task OpenSuggestedTourAsync(TourPackageModel tour) =>
-        OpenScheduleDetailsAsync(tour.ScheduleId, readOnly: false, "Tour details could not be loaded.");
+    private Task OpenSuggestedTourAsync(TourPackageModel tour)
+    {
+        _selectedAvailableSchedules = tour.UpcomingSchedules;
+        return OpenScheduleDetailsAsync(tour.ScheduleId, readOnly: false, "Tour details could not be loaded.");
+    }
 
     private async Task OpenScheduleDetailsAsync(int? scheduleId, bool readOnly, string missingMsg)
     {
