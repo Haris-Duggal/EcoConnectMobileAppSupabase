@@ -201,6 +201,15 @@
             {
                 Console.WriteLine($"Error initializing pull-to-refresh: {ex.Message}");
             }
+
+            if (!string.IsNullOrEmpty(_currentPath) && !_currentPath.Equals("home", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    await JSRuntime.InvokeVoidAsync("ecoSplash.hide");
+                }
+                catch { }
+            }
         }
     }
 

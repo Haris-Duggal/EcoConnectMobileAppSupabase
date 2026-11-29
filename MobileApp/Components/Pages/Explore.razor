@@ -235,7 +235,7 @@
                 @foreach (var package in FilteredPackages)
                 {
                     <MobileApp.Components.Shared.TourCard Package="package"
-                                                          IsFavorite="@AppState.IsFavoriteSchedule(package.ScheduleId)"
+                                                          IsFavorite="@AppState.IsFavoritePackage(package.PackageId, package.ScheduleId, package.UpcomingSchedules.Select(s => s.ScheduleId))"
                                                           OnClick="HandleTourClick"
                                                           OnToggleFavorite="HandleFavoriteToggle" />
                 }
@@ -244,7 +244,10 @@
     </div>
 </div>
 
-<MobileApp.Components.Shared.TourDetailsModal @bind-IsVisible="IsModalVisible" Details="SelectedTourDetails" EnteredTripCode="@_activeEnteredTripCode" />
+<MobileApp.Components.Shared.TourDetailsModal @bind-IsVisible="IsModalVisible"
+                                              Details="SelectedTourDetails"
+                                              AvailableSchedules="SelectedPackageSchedules"
+                                              EnteredTripCode="@_activeEnteredTripCode" />
 
 @code {
     [SupplyParameterFromQuery(Name = "agency")]
@@ -276,6 +279,7 @@
     private bool IsLoading = true;
     private bool IsModalVisible = false;
     private TourDetailsModel? SelectedTourDetails;
+    private List<TourScheduleOptionModel>? SelectedPackageSchedules;
     private string? LoadErrorMessage = null;
     private string? TourErrorMessage = null;
 
@@ -293,7 +297,8 @@
         .OrderBy(m => m.Key)
         .ToList();
 
-    private int SavedVisibleCount => Packages.Count(p => AppState.IsFavoriteSchedule(p.ScheduleId));
+    private int SavedVisibleCount => TourPackageModel.GroupSchedulesByPackage(Packages)
+        .Count(p => AppState.IsFavoritePackage(p.PackageId, p.ScheduleId, p.UpcomingSchedules.Select(s => s.ScheduleId)));
 
     private int ActiveFilterCount
     {
@@ -333,7 +338,6 @@
                 query = query.Where(p =>
                     p.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     p.AgencyName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                    p.Difficulty.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     p.IncludedFeature.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     p.OriginCityName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     p.DestinationCityName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
@@ -376,19 +380,21 @@
 
             if (_onlySaved)
             {
-                query = query.Where(p => AppState.IsFavoriteSchedule(p.ScheduleId));
+                query = query.Where(p => AppState.IsFavoritePackage(p.PackageId, p.ScheduleId));
             }
 
-            query = _sortBy switch
+            IEnumerable<TourPackageModel> grouped = TourPackageModel.GroupSchedulesByPackage(Packages, query);
+
+            grouped = _sortBy switch
             {
-                "price_asc" => query.OrderBy(p => p.Price),
-                "price_desc" => query.OrderByDescending(p => p.Price),
-                "date_asc" => query.OrderBy(p => p.StartDate),
-                "rating_desc" => query.OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewsCount),
-                _ => query
+                "price_asc" => grouped.OrderBy(p => p.Price),
+                "price_desc" => grouped.OrderByDescending(p => p.Price),
+                "date_asc" => grouped.OrderBy(p => p.StartDate),
+                "rating_desc" => grouped.OrderByDescending(p => p.Rating).ThenByDescending(p => p.ReviewsCount),
+                _ => grouped
             };
 
-            return query.ToList();
+            return grouped.ToList();
         }
     }
 
@@ -474,7 +480,7 @@
 
     private void HandleFavoriteToggle(TourPackageModel tour)
     {
-        AppState.ToggleFavoriteSchedule(tour.ScheduleId);
+        AppState.ToggleFavoritePackage(tour.PackageId, tour.ScheduleId, tour.UpcomingSchedules.Select(s => s.ScheduleId));
     }
 
     private void ClearAgencyFilter()
@@ -537,6 +543,7 @@
             }
 
             _activeEnteredTripCode = !string.IsNullOrWhiteSpace(lookup.TripCode) ? lookup.TripCode : code.ToUpperInvariant();
+            SelectedPackageSchedules = null;
             SelectedTourDetails = details;
             IsModalVisible = true;
         }
@@ -557,6 +564,11 @@
         _activeEnteredTripCode = null;
         try
         {
+            var resolvedSchedules = tour.UpcomingSchedules.Count > 0
+                ? tour.UpcomingSchedules
+                : TourPackageModel.GroupSchedulesByPackage(Packages, new[] { tour }).FirstOrDefault()?.UpcomingSchedules;
+
+            SelectedPackageSchedules = resolvedSchedules;
             SelectedTourDetails = await TourService.GetTourDetailsAsync(tour.ScheduleId);
             if (SelectedTourDetails != null)
             {
@@ -564,12 +576,14 @@
             }
             else
             {
+                SelectedPackageSchedules = null;
                 TourErrorMessage = "Tour details could not be loaded. Please try again.";
             }
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Error loading tour details: {ex.Message}");
+            SelectedPackageSchedules = null;
             TourErrorMessage = "Failed to load tour details. Please check your network connection.";
         }
     }

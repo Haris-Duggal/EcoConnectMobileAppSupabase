@@ -198,3 +198,44 @@ h1:focus, h2:focus {
     .blazor-error-boundary::after {
         content: "An error has occurred.";
     }
+
+/* === Loading Shimmer & Smooth Content Reveal === */
+
+@keyframes ecoShimmer {
+    0% {
+        background-position: -200% 0;
+    }
+    100% {
+        background-position: 200% 0;
+    }
+}
+
+.eco-shimmer {
+    background: linear-gradient(
+        90deg,
+        var(--surface-container) 25%,
+        var(--surface-container-high) 50%,
+        var(--surface-container) 75%
+    );
+    background-size: 200% 100%;
+    animation: ecoShimmer 1.35s ease-in-out infinite;
+}
+
+@keyframes ecoFadeInUp {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.eco-feed-enter {
+    animation: ecoFadeInUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-fade-in {
+    animation: ecoFadeInUp 0.22s ease-out both;
+}

@@ -1,6 +1,44 @@
-﻿<Router AppAssembly="typeof(MauiProgram).Assembly" NotFoundPage="typeof(Pages.NotFound)">
-    <Found Context="routeData">
-        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
-    </Found>
-</Router>
+@inject global::IServices.IAuthService AuthService
+@inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
+
+@if (_isInitialized)
+{
+    <Router AppAssembly="typeof(MauiProgram).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+    </Router>
+}
+
+@code {
+    private bool _isInitialized;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AppState.HasCheckedInitialSession)
+        {
+            if (!AuthService.IsLoggedIn)
+            {
+                try
+                {
+                    await AuthService.TryRestoreSessionAsync();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Initial session restore failed: {ex.Message}");
+                }
+            }
+            AppState.MarkInitialSessionChecked();
+        }
+
+        var rel = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Trim('/');
+        if (AuthService.IsLoggedIn && string.IsNullOrEmpty(rel))
+        {
+            Navigation.NavigateTo("/home", replace: true);
+        }
+
+        _isInitialized = true;
+    }
+}

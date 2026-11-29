@@ -28,10 +28,15 @@ namespace MobileApp.Services
         }
 
         private const string FavoritesPrefKey = "ecoconnect_favorite_schedules";
+        private const string FavoritePackagesPrefKey = "ecoconnect_favorite_packages";
         private readonly HashSet<int> _favoriteScheduleIds = new();
+        private readonly HashSet<string> _favoritePackageIds = new(StringComparer.OrdinalIgnoreCase);
         private bool _favoritesLoaded;
 
         public AppMode CurrentMode { get; private set; } = AppMode.Tourist;
+
+        public bool HasCheckedInitialSession { get; private set; }
+        public void MarkInitialSessionChecked() => HasCheckedInitialSession = true;
 
         public bool CanSwitchToAgency => _authService.CurrentUser?.HasAgency == true;
 
@@ -166,6 +171,17 @@ namespace MobileApp.Services
                             _favoriteScheduleIds.Add(id);
                     }
                 }
+
+                var rawPackages = Microsoft.Maui.Storage.Preferences.Default.Get(FavoritePackagesPrefKey, string.Empty);
+                if (!string.IsNullOrWhiteSpace(rawPackages))
+                {
+                    foreach (var part in rawPackages.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var trimmed = part.Trim();
+                        if (!string.IsNullOrEmpty(trimmed))
+                            _favoritePackageIds.Add(trimmed);
+                    }
+                }
             }
             catch { }
         }
@@ -176,12 +192,24 @@ namespace MobileApp.Services
             return _favoriteScheduleIds.Contains(scheduleId);
         }
 
+        public bool IsFavoritePackage(string? packageId, int scheduleId = 0, IEnumerable<int>? allScheduleIds = null)
+        {
+            EnsureFavoritesLoaded();
+            if (!string.IsNullOrWhiteSpace(packageId) && _favoritePackageIds.Contains(packageId.Trim()))
+                return true;
+            if (scheduleId > 0 && _favoriteScheduleIds.Contains(scheduleId))
+                return true;
+            if (allScheduleIds != null && allScheduleIds.Any(id => id > 0 && _favoriteScheduleIds.Contains(id)))
+                return true;
+            return false;
+        }
+
         public int FavoriteCount
         {
             get
             {
                 EnsureFavoritesLoaded();
-                return _favoriteScheduleIds.Count;
+                return _favoriteScheduleIds.Count + _favoritePackageIds.Count;
             }
         }
 
@@ -193,13 +221,47 @@ namespace MobileApp.Services
             if (!_favoriteScheduleIds.Remove(scheduleId))
                 _favoriteScheduleIds.Add(scheduleId);
 
+            SaveFavorites();
+            OnFavoritesChanged?.Invoke();
+        }
+
+        public void ToggleFavoritePackage(string? packageId, int scheduleId = 0, IEnumerable<int>? allScheduleIds = null)
+        {
+            EnsureFavoritesLoaded();
+            var normalizedPkg = string.IsNullOrWhiteSpace(packageId) ? null : packageId.Trim();
+
+            if (IsFavoritePackage(normalizedPkg, scheduleId, allScheduleIds))
+            {
+                if (normalizedPkg != null)
+                    _favoritePackageIds.Remove(normalizedPkg);
+                if (scheduleId > 0)
+                    _favoriteScheduleIds.Remove(scheduleId);
+                if (allScheduleIds != null)
+                {
+                    foreach (var id in allScheduleIds)
+                        _favoriteScheduleIds.Remove(id);
+                }
+            }
+            else
+            {
+                if (normalizedPkg != null)
+                    _favoritePackageIds.Add(normalizedPkg);
+                else if (scheduleId > 0)
+                    _favoriteScheduleIds.Add(scheduleId);
+            }
+
+            SaveFavorites();
+            OnFavoritesChanged?.Invoke();
+        }
+
+        private void SaveFavorites()
+        {
             try
             {
                 Microsoft.Maui.Storage.Preferences.Default.Set(FavoritesPrefKey, string.Join(",", _favoriteScheduleIds));
+                Microsoft.Maui.Storage.Preferences.Default.Set(FavoritePackagesPrefKey, string.Join(",", _favoritePackageIds));
             }
             catch { }
-
-            OnFavoritesChanged?.Invoke();
         }
 
         public void SwitchToAgencyMode()

@@ -48,11 +48,15 @@
             <span class="px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-label-sm font-label-sm border border-primary/5 flex items-center gap-1">
                 <span class="material-symbols-outlined text-[13px]">calendar_month</span> @Package.DateRangeDisplay
             </span>
+            @if (Package.AdditionalSchedulesCount > 0)
+            {
+                <span class="px-2.5 py-1 rounded-full bg-primary/10 text-primary text-label-sm font-label-sm font-bold border border-primary/20 flex items-center gap-1">
+                    <span class="material-symbols-outlined text-[13px]">event_repeat</span>
+                    <span>+@Package.AdditionalSchedulesCount more @(Package.AdditionalSchedulesCount == 1 ? "date" : "dates")</span>
+                </span>
+            }
             <span class="px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-label-sm font-label-sm border border-primary/5 flex items-center gap-1">
                 <span class="material-symbols-outlined text-[13px]">schedule</span> @Package.Duration
-            </span>
-            <span class="px-2.5 py-1 rounded-full @GetDifficultyBgClass() text-label-sm font-label-sm font-medium border @GetDifficultyBorderClass()">
-                @Package.Difficulty
             </span>
             @if (Package.SpotsLeft <= 0)
             {
@@ -100,28 +104,6 @@
         {
             await OnToggleFavorite.InvokeAsync(Package);
         }
-    }
-
-    private string GetDifficultyBgClass()
-    {
-        return Package.Difficulty.ToLower() switch
-        {
-            "moderate" => "bg-tertiary-container/10 text-tertiary-container",
-            "strenuous" => "bg-error-container/40 text-on-error-container",
-            "sightseeing" => "bg-secondary-container/40 text-on-secondary-fixed-variant",
-            _ => "bg-surface-container text-on-surface-variant"
-        };
-    }
-
-    private string GetDifficultyBorderClass()
-    {
-        return Package.Difficulty.ToLower() switch
-        {
-            "moderate" => "border-tertiary-container/20",
-            "strenuous" => "border-error/20",
-            "sightseeing" => "border-secondary/20",
-            _ => "border-primary/10"
-        };
     }
 
     private string GetImageUrl(string? url)

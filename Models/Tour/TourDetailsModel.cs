@@ -26,7 +26,6 @@ namespace Models.Tour
         public string DestinationCityName { get; set; } = string.Empty;
         public string? SpecialNotes { get; set; }
         public bool IsAgencyVerified { get; set; } = true;
-        public string Difficulty { get; set; } = "Moderate";
         public string TripCode { get; set; } = string.Empty;
         public bool IsPrivate { get; set; }
         public bool AutoApproveWithCode { get; set; }
