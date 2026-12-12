@@ -15,16 +15,24 @@ namespace Services
     {
         private readonly HttpClient _httpClient;
         private readonly IR2StorageService _r2Storage;
+        private readonly LocalOfflineDbService? _offlineDb;
+        private readonly IConnectivityService? _connectivity;
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
 
-        public TouristService(HttpClient httpClient, IR2StorageService r2Storage)
+        public TouristService(
+            HttpClient httpClient,
+            IR2StorageService r2Storage,
+            LocalOfflineDbService? offlineDb = null,
+            IConnectivityService? connectivity = null)
         {
             _httpClient = httpClient;
             _r2Storage = r2Storage;
+            _offlineDb = offlineDb;
+            _connectivity = connectivity;
         }
 
         public async Task<TouristProfileModel?> GetProfileAsync(string googleUserId)
@@ -32,15 +40,30 @@ namespace Services
             if (string.IsNullOrWhiteSpace(googleUserId))
                 return null;
 
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetTouristProfileAsync(googleUserId)
+                    : null;
+            }
+
             try
             {
                 var url = $"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select=*,googleusers(fullname,emailaddress),cities(cityname)";
-                var rows = await _httpClient.GetFromJsonAsync<List<TouristRowDto>>(url, _jsonOptions);
+                var response = await _httpClient.GetAsync(url);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return _offlineDb != null
+                        ? await _offlineDb.GetTouristProfileAsync(googleUserId)
+                        : null;
+                }
+
+                var rows = await response.Content.ReadFromJsonAsync<List<TouristRowDto>>(_jsonOptions);
                 var row = rows?.FirstOrDefault();
                 if (row == null)
                     return null;
 
-                return new TouristProfileModel
+                var profile = new TouristProfileModel
                 {
                     TouristId = row.TouristId ?? string.Empty,
                     GoogleUserId = row.GoogleUserId ?? googleUserId,
@@ -57,10 +80,21 @@ namespace Services
                     IsVerified = row.IsVerified,
                     CreatedAt = row.CreatedAt
                 };
+
+                if (_offlineDb != null)
+                {
+                    await _offlineDb.SaveTouristProfileAsync(googleUserId, profile);
+                }
+
+                return profile;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching tourist profile: {ex.Message}");
+                if (_offlineDb != null)
+                {
+                    return await _offlineDb.GetTouristProfileAsync(googleUserId);
+                }
                 return null;
             }
         }

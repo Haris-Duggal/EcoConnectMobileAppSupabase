@@ -11,6 +11,7 @@ namespace IServices
         Task<List<TripMemberModel>> GetTripMembersAsync(long conversationId);
         Task<List<ChatMessageModel>> GetLocalMessagesAsync(long conversationId, string currentUserId);
         Task SaveLocalMessageAsync(ChatMessageModel message);
+        Task<int> FlushPendingMessagesAsync();
         Task ClearLocalMessagesAsync(long conversationId);
         Task<bool> ArchiveTripChatAsync(long conversationId, string adminUserId);
         Task<bool> DiscardTripChatAsync(long conversationId, string adminUserId);

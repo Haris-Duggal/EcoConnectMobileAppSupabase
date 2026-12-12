@@ -147,7 +147,22 @@
     protected override async Task OnInitializedAsync()
     {
         AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
         await LoadConversationsAsync(forceRefresh: false);
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (AppState.IsOnline)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await LoadConversationsAsync(forceRefresh: true);
+                StateHasChanged();
+            });
+            return;
+        }
+        InvokeAsync(StateHasChanged);
     }
 
     private async Task HandlePullRefreshAsync()
@@ -201,5 +216,6 @@
     public void Dispose()
     {
         AppState.OnRefreshRequested -= HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
     }
 }

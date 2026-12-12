@@ -57,6 +57,8 @@ namespace Models.Chat
         public long? ReplyToId { get; set; }
         public DateTime SentAt { get; set; } = DateTime.UtcNow;
         public bool IsMe { get; set; }
+        public string SyncStatus { get; set; } = "Synced";
+        public bool IsPendingSync => string.Equals(SyncStatus, "Pending", StringComparison.OrdinalIgnoreCase);
 
         public string FormattedTime => SentAt.ToLocalTime().ToString("hh:mm tt");
     }

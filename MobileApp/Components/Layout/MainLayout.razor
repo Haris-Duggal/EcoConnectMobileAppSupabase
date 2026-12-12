@@ -54,12 +54,68 @@
                             title="Profile">
                         <img class="w-full h-full object-cover rounded-full" 
                              src="@GetAvatarUrl()" 
+                             onerror="this.onerror=null;this.src='@GetOfflineAvatarDataUri()';"
                              alt="Profile" />
                     </button>
                 }
             </div>
         }
     </header>
+
+    @if (AuthService.IsLoggedIn && !AppState.IsOnline)
+    {
+        <div class="w-full shrink-0 z-20 px-screen-edge-mobile py-1.5 bg-amber-500/15 border-b border-amber-600/20 flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-950">
+            <div class="flex items-center gap-1.5 min-w-0">
+                <span class="material-symbols-outlined text-[15px] text-amber-800 shrink-0">cloud_off</span>
+                <span class="truncate">
+                    Offline Mode · Showing saved trip data@(AppState.LastOfflineSyncUtc.HasValue ? $" ({AppStateService.FormatRelativeSyncTime(AppState.LastOfflineSyncUtc)})" : "")
+                </span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                @if (AppState.PendingOutboxCount > 0)
+                {
+                    <span class="px-2 py-0.5 rounded-full bg-amber-900/15 text-amber-950 font-bold text-[10px]">
+                        @AppState.PendingOutboxCount queued
+                    </span>
+                }
+                @if (!string.Equals(_currentPath, "trips", StringComparison.OrdinalIgnoreCase) && AppState.CurrentMode == AppMode.Tourist)
+                {
+                    <button type="button"
+                            @onclick='() => Navigation.NavigateTo("/trips")'
+                            class="px-2.5 py-0.5 rounded-full bg-amber-900/10 hover:bg-amber-900/20 text-amber-950 font-bold text-[10px] active:scale-95 transition-transform">
+                        My Trips →
+                    </button>
+                }
+                else if (!string.Equals(_currentPath, "agency/bookings", StringComparison.OrdinalIgnoreCase) && AppState.CurrentMode == AppMode.Agency)
+                {
+                    <button type="button"
+                            @onclick='() => Navigation.NavigateTo("/agency/bookings?roster=true")'
+                            class="px-2.5 py-0.5 rounded-full bg-amber-900/10 hover:bg-amber-900/20 text-amber-950 font-bold text-[10px] active:scale-95 transition-transform">
+                        Roster →
+                    </button>
+                }
+            </div>
+        </div>
+    }
+    else if (AuthService.IsLoggedIn && AppState.IsSyncingOutbox)
+    {
+        <div class="w-full shrink-0 z-20 px-screen-edge-mobile py-1.5 bg-emerald-500/15 border-b border-emerald-600/20 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-950">
+            <span class="material-symbols-outlined text-[15px] text-emerald-700 animate-spin shrink-0">sync</span>
+            <span>Back online · Syncing queued updates...</span>
+        </div>
+    }
+    else if (AuthService.IsLoggedIn && !string.IsNullOrWhiteSpace(AppState.OutboxSyncNotice))
+    {
+        <div class="w-full shrink-0 z-20 px-screen-edge-mobile py-1.5 bg-emerald-500/15 border-b border-emerald-600/20 flex items-center justify-between gap-2 text-[11px] font-semibold text-emerald-950">
+            <div class="flex items-center gap-1.5 min-w-0">
+                <span class="material-symbols-outlined text-[15px] text-emerald-700 shrink-0">cloud_done</span>
+                <span class="truncate">@AppState.OutboxSyncNotice</span>
+            </div>
+            <button type="button" @onclick="() => AppState.ClearOutboxNotice()" class="text-emerald-900/70 hover:text-emerald-950 shrink-0">
+                <span class="material-symbols-outlined text-[14px]">close</span>
+            </button>
+        </div>
+    }
 
     <!-- Main Content Area (Strictly between Top Bar and Bottom NavBar) -->
     <main id="mainScrollContainer" class="flex-1 min-h-0 w-full overflow-y-auto flex flex-col relative custom-scrollbar">
@@ -182,6 +238,8 @@
         AppState.OnModeChanged += HandleStateChange;
         AppState.OnUserDataUpdated += HandleStateChange;
         AppState.OnJoinCodeModalChanged += HandleJoinModalStateChanged;
+        AppState.OnConnectivityChanged += HandleStateChange;
+        AppState.OnOutboxStateChanged += HandleStateChange;
         Navigation.LocationChanged += HandleLocationChanged;
 
         UpdateCurrentPath();
@@ -290,7 +348,16 @@
                 return AppState.AgencyLogoUrl;
         }
 
+        if (!AppState.IsOnline)
+            return AppStateService.BuildInitialsAvatarDataUri(name);
+
         return $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(name)}&background=ccebc7&color=07251a";
+    }
+
+    private string GetOfflineAvatarDataUri()
+    {
+        var name = AppState.UserDisplayName ?? AuthService.CurrentUser?.FullName ?? "User";
+        return AppStateService.BuildInitialsAvatarDataUri(name);
     }
 
     private void NavigateToProfile()
@@ -386,6 +453,8 @@
         AppState.OnModeChanged -= HandleStateChange;
         AppState.OnUserDataUpdated -= HandleStateChange;
         AppState.OnJoinCodeModalChanged -= HandleJoinModalStateChanged;
+        AppState.OnConnectivityChanged -= HandleStateChange;
+        AppState.OnOutboxStateChanged -= HandleStateChange;
         Navigation.LocationChanged -= HandleLocationChanged;
 
         try

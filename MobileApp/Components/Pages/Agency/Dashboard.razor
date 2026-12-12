@@ -6,6 +6,7 @@
 @inject IServices.IAgencyDashboardService DashboardService
 @inject IServices.IAuthService AuthService
 @inject IServices.IAgencyService AgencyService
+@inject IServices.IOfflineTripSyncService OfflineSyncService
 @implements IDisposable
 
 <PageTitle>EcoConnect - Agency Dashboard</PageTitle>
@@ -77,6 +78,19 @@
         <section class="space-y-3">
             <h2 class="text-headline-sm font-headline-sm text-primary font-bold">Quick Actions</h2>
             <div class="grid grid-cols-1 gap-2.5">
+                <button type="button" @onclick='() => Navigation.NavigateTo("/agency/bookings?roster=true")' class="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-600/25 shadow-xs flex items-center justify-between active:scale-[0.99] transition-transform">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-emerald-700 text-white flex items-center justify-center">
+                            <span class="material-symbols-outlined">fact_check</span>
+                        </div>
+                        <div class="text-left">
+                            <div class="text-sm font-bold text-primary">Field Check-In Roster (Offline Ready)</div>
+                            <div class="text-xs text-on-surface-variant">View confirmed passengers, add-ons &amp; mark attendance offline</div>
+                        </div>
+                    </div>
+                    <span class="material-symbols-outlined text-emerald-800">chevron_right</span>
+                </button>
+
                 <button type="button" @onclick='() => Navigation.NavigateTo("/agency/bookings")' class="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-xs flex items-center justify-between active:scale-[0.99] transition-transform">
                     <div class="flex items-center gap-3">
                         <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 flex items-center justify-center">
@@ -186,6 +200,11 @@
             _stats = await DashboardService.GetDashboardStatsAsync(agencyId, googleUserId);
             AppState.CachedAgencyStats = _stats;
             AppState.CachedAgencyStatsUserId = googleUserId;
+
+            if (AppState.IsOnline)
+            {
+                _ = OfflineSyncService.SyncAgencyRosterOfflineAsync(agencyId);
+            }
         }
 
         _isLoading = false;

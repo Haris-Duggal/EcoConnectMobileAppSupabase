@@ -6,7 +6,9 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
+using Services.Serialization;
 
 namespace Services
 {
@@ -14,22 +16,40 @@ namespace Services
     {
         private readonly HttpClient _http;
         private readonly LocalChatDbService _localDb;
+        private readonly LocalOfflineDbService? _offlineDb;
+        private readonly IConnectivityService? _connectivity;
+        private readonly IChatHubClient? _hubClient;
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
 
-        public ChatService(HttpClient http, LocalChatDbService localDb)
+        public ChatService(
+            HttpClient http,
+            LocalChatDbService localDb,
+            LocalOfflineDbService? offlineDb = null,
+            IConnectivityService? connectivity = null,
+            IChatHubClient? hubClient = null)
         {
             _http = http;
             _localDb = localDb;
+            _offlineDb = offlineDb;
+            _connectivity = connectivity;
+            _hubClient = hubClient;
         }
 
         public async Task<List<TripConversationModel>> GetMyTripConversationsAsync(string googleUserId)
         {
             if (string.IsNullOrWhiteSpace(googleUserId))
                 return new List<TripConversationModel>();
+
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetUserConversationsAsync(googleUserId)
+                    : new List<TripConversationModel>();
+            }
 
             try
             {
@@ -51,7 +71,10 @@ namespace Services
                 catch { }
 
                 var url = "conversations?select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,tripcode,isprivate,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)&order=createdat.desc";
-                var rows = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions) ?? new List<ConversationJoinedRow>();
+                var response = await _http.GetAsync(url);
+                response.EnsureSuccessStatusCode();
+
+                var rows = await response.Content.ReadFromJsonAsync<List<ConversationJoinedRow>>(_jsonOptions) ?? new List<ConversationJoinedRow>();
 
                 var matchingRows = new List<ConversationJoinedRow>();
                 foreach (var r in rows)
@@ -92,13 +115,24 @@ namespace Services
                     }
                 }
 
-                return matchingRows
+                var result = matchingRows
                     .Select(r => MapConversationRow(r, googleUserId))
                     .ToList();
+
+                if (_offlineDb != null)
+                {
+                    await _offlineDb.SaveUserConversationsAsync(googleUserId, result);
+                }
+
+                return result;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching trip conversations: {ex.Message}");
+                if (_offlineDb != null)
+                {
+                    return await _offlineDb.GetUserConversationsAsync(googleUserId);
+                }
                 return new List<TripConversationModel>();
             }
         }
@@ -258,23 +292,34 @@ namespace Services
 
         public async Task<List<TripMemberModel>> GetTripMembersAsync(long conversationId)
         {
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetTripMembersAsync(conversationId)
+                    : new List<TripMemberModel>();
+            }
+
             try
             {
-                var members = await _http.GetFromJsonAsync<List<ConversationMemberRow>>(
-                    $"conversationmembers?conversationid=eq.{conversationId}&order=joinedat.asc",
-                    _jsonOptions) ?? new List<ConversationMemberRow>();
+                var membersRes = await _http.GetAsync($"conversationmembers?conversationid=eq.{conversationId}&order=joinedat.asc");
+                membersRes.EnsureSuccessStatusCode();
+                var members = await membersRes.Content.ReadFromJsonAsync<List<ConversationMemberRow>>(_jsonOptions) ?? new List<ConversationMemberRow>();
 
                 if (members.Count == 0)
+                {
+                    if (_offlineDb != null)
+                        await _offlineDb.SaveTripMembersAsync(conversationId, new List<TripMemberModel>());
                     return new List<TripMemberModel>();
+                }
 
                 var userIdsCsv = string.Join(",", members.Select(m => m.GoogleUserId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct());
-                var users = await _http.GetFromJsonAsync<List<MemberUserDto>>(
-                    $"googleusers?googleuserid=in.({userIdsCsv})&select=googleuserid,fullname,emailaddress,tourists(profileimageurl),agencies(agencyname,logourl)",
-                    _jsonOptions) ?? new List<MemberUserDto>();
+                var usersRes = await _http.GetAsync($"googleusers?googleuserid=in.({userIdsCsv})&select=googleuserid,fullname,emailaddress,tourists(profileimageurl),agencies(agencyname,logourl)");
+                usersRes.EnsureSuccessStatusCode();
+                var users = await usersRes.Content.ReadFromJsonAsync<List<MemberUserDto>>(_jsonOptions) ?? new List<MemberUserDto>();
 
                 var userLookup = users.ToDictionary(u => u.GoogleUserId ?? string.Empty, u => u, StringComparer.OrdinalIgnoreCase);
 
-                return members.Select(m =>
+                var mapped = members.Select(m =>
                 {
                     userLookup.TryGetValue(m.GoogleUserId ?? string.Empty, out var u);
                     var isAdmin = string.Equals(m.Role, "Admin", StringComparison.OrdinalIgnoreCase);
@@ -296,10 +341,21 @@ namespace Services
                         JoinedAt = m.JoinedAt
                     };
                 }).ToList();
+
+                if (_offlineDb != null)
+                {
+                    await _offlineDb.SaveTripMembersAsync(conversationId, mapped);
+                }
+
+                return mapped;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching trip members: {ex.Message}");
+                if (_offlineDb != null)
+                {
+                    return await _offlineDb.GetTripMembersAsync(conversationId);
+                }
                 return new List<TripMemberModel>();
             }
         }
@@ -307,36 +363,30 @@ namespace Services
         public async Task<List<ChatMessageModel>> GetLocalMessagesAsync(long conversationId, string currentUserId)
         {
             var localMessages = await _localDb.GetMessagesAsync(conversationId, currentUserId);
-            var remoteMessages = await GetArchivedMessagesAsync(conversationId, currentUserId);
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return localMessages;
+            }
 
+            var remoteMessages = await GetArchivedMessagesAsync(conversationId, currentUserId);
             if (remoteMessages.Count == 0)
                 return localMessages;
 
-            // Merge any unsynced local messages not yet present in remoteMessages
-            var merged = new List<ChatMessageModel>(remoteMessages);
-            foreach (var local in localMessages)
-            {
-                var existsInRemote = remoteMessages.Any(r =>
-                    string.Equals(r.SenderUserId, local.SenderUserId, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(r.Content, local.Content, StringComparison.Ordinal) &&
-                    Math.Abs((r.SentAt - local.SentAt).TotalSeconds) < 10);
-
-                if (!existsInRemote)
-                {
-                    merged.Add(local);
-                }
-            }
-
-            return merged.OrderBy(m => m.SentAt).ToList();
+            await _localDb.SyncRemoteMessagesAsync(conversationId, remoteMessages);
+            var refreshedLocal = await _localDb.GetMessagesAsync(conversationId, currentUserId);
+            return refreshedLocal.OrderBy(m => m.SentAt).ToList();
         }
 
         public async Task SaveLocalMessageAsync(ChatMessageModel message)
         {
-            await _localDb.SaveMessageAsync(message);
-
-            // When this user sends a message, also persist it to Supabase messages so offline/other-device members receive it
             if (message.IsMe && message.ConversationId > 0)
             {
+                message.SyncStatus = "Pending";
+                await _localDb.SaveMessageAsync(message);
+
+                if (_connectivity != null && !_connectivity.IsOnline)
+                    return;
+
                 try
                 {
                     var row = new
@@ -349,13 +399,87 @@ namespace Services
                         replytoid = message.ReplyToId,
                         sentat = message.SentAt
                     };
-                    await _http.PostAsJsonAsync("messages", row);
+                    var res = await _http.PostAsJsonAsync("messages", row);
+                    if (res.IsSuccessStatusCode)
+                    {
+                        message.SyncStatus = "Synced";
+                        await _localDb.MarkMessageSyncedAsync(message.LocalId);
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Error syncing message to Supabase: {ex.Message}");
+                    Console.WriteLine($"Error syncing message to Supabase (queued offline): {ex.Message}");
                 }
             }
+            else
+            {
+                message.SyncStatus = "Synced";
+                await _localDb.SaveMessageAsync(message);
+            }
+        }
+
+        public async Task<int> FlushPendingMessagesAsync()
+        {
+            if (_connectivity != null && !_connectivity.IsOnline)
+                return 0;
+
+            var pendingList = await _localDb.GetPendingMessagesAsync();
+            if (pendingList.Count == 0)
+                return 0;
+
+            int flushed = 0;
+            foreach (var msg in pendingList)
+            {
+                if (_connectivity != null && !_connectivity.IsOnline)
+                    break;
+
+                if (msg.ConversationId <= 0)
+                    continue;
+
+                try
+                {
+                    var row = new
+                    {
+                        conversationid = msg.ConversationId,
+                        senderuserid = msg.SenderUserId,
+                        sendername = msg.SenderName,
+                        senderavatar = msg.SenderAvatar,
+                        content = msg.Content,
+                        replytoid = msg.ReplyToId,
+                        sentat = msg.SentAt
+                    };
+                    var res = await _http.PostAsJsonAsync("messages", row);
+                    if (res.IsSuccessStatusCode)
+                    {
+                        await _localDb.MarkMessageSyncedAsync(msg.LocalId);
+                        flushed++;
+
+                        if (_hubClient != null)
+                        {
+                            try
+                            {
+                                await _hubClient.SendTripMessageAsync(msg.ConversationId, new TripMessageBroadcastDto
+                                {
+                                    ConversationId = msg.ConversationId,
+                                    SenderUserId = msg.SenderUserId,
+                                    SenderName = msg.SenderName,
+                                    SenderAvatar = msg.SenderAvatar,
+                                    Content = msg.Content,
+                                    SentAt = msg.SentAt
+                                });
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Deferred pending chat message #{msg.LocalId}: {ex.Message}");
+                    break;
+                }
+            }
+
+            return flushed;
         }
 
         public async Task ClearLocalMessagesAsync(long conversationId)
@@ -430,15 +554,20 @@ namespace Services
 
         public async Task<List<ChatMessageModel>> GetArchivedMessagesAsync(long conversationId, string googleUserId)
         {
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return await _localDb.GetMessagesAsync(conversationId, googleUserId);
+            }
+
             try
             {
-                var rows = await _http.GetFromJsonAsync<List<ArchivedServerMessageDto>>(
-                    $"messages?conversationid=eq.{conversationId}&order=sentat.asc",
-                    _jsonOptions);
+                var response = await _http.GetAsync($"messages?conversationid=eq.{conversationId}&order=sentat.asc");
+                response.EnsureSuccessStatusCode();
 
+                var rows = await response.Content.ReadFromJsonAsync<List<ArchivedServerMessageDto>>(_jsonOptions);
                 if (rows != null)
                 {
-                    return rows.Select(s => new ChatMessageModel
+                    var mapped = rows.Select(s => new ChatMessageModel
                     {
                         LocalId = s.MessageId,
                         ConversationId = s.ConversationId,
@@ -450,13 +579,21 @@ namespace Services
                         SentAt = s.SentAt,
                         IsMe = string.Equals(s.SenderUserId, googleUserId, StringComparison.OrdinalIgnoreCase)
                     }).ToList();
+
+                    if (mapped.Count > 0)
+                    {
+                        await _localDb.SyncRemoteMessagesAsync(conversationId, mapped);
+                    }
+
+                    return mapped;
                 }
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching archived messages: {ex.Message}");
             }
-            return new List<ChatMessageModel>();
+
+            return await _localDb.GetMessagesAsync(conversationId, googleUserId);
         }
 
         private static TripConversationModel MapConversationRow(ConversationJoinedRow r, string viewerUserId)
@@ -556,7 +693,11 @@ namespace Services
             public string? GoogleUserId { get; set; }
             public string? FullName { get; set; }
             public string? EmailAddress { get; set; }
+
+            [JsonConverter(typeof(SingleOrListJsonConverter<MemberTouristDto>))]
             public List<MemberTouristDto>? Tourists { get; set; }
+
+            [JsonConverter(typeof(SingleOrListJsonConverter<MemberAgencyDto>))]
             public List<MemberAgencyDto>? Agencies { get; set; }
         }
 

@@ -185,6 +185,31 @@
             <span class="text-label-md font-label-md text-on-surface-variant bg-surface-container px-space-xs py-1 rounded-full border border-primary/10">@FilteredPackages.Count Available</span>
         </div>
 
+        @if (!AppState.IsOnline)
+        {
+            <div class="mb-3 p-3.5 rounded-2xl bg-surface-container-lowest border border-primary/15 shadow-xs space-y-2.5">
+                <div class="flex items-start gap-2.5">
+                    <span class="material-symbols-outlined text-amber-700 text-xl shrink-0">wifi_off</span>
+                    <div class="text-xs text-on-surface-variant leading-relaxed">
+                        <strong class="text-primary block">Offline Marketplace Snapshot</strong>
+                        Live seat counts and new bookings require an internet connection. You can still browse cached tours and your saved wishlist.
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button"
+                            @onclick='() => Navigation.NavigateTo("/trips")'
+                            class="px-3.5 py-1.5 rounded-full bg-primary text-on-primary text-[11px] font-bold active:scale-95 transition-transform">
+                        My Confirmed Trips
+                    </button>
+                    <button type="button"
+                            @onclick="() => _onlySaved = !_onlySaved"
+                            class="px-3.5 py-1.5 rounded-full bg-surface-container text-primary text-[11px] font-bold border border-primary/15 active:scale-95 transition-transform">
+                        @(_onlySaved ? "Show All Cached" : $"Saved Wishlist ({SavedVisibleCount})")
+                    </button>
+                </div>
+            </div>
+        }
+
         @if (!string.IsNullOrEmpty(TourErrorMessage))
         {
             <div class="mb-4 p-3 rounded-2xl bg-error/10 border border-error/20 text-error text-xs font-semibold flex items-center justify-between animate-fade-in shadow-xs">
@@ -258,6 +283,9 @@
 
     [SupplyParameterFromQuery(Name = "code")]
     public string? CodeQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saved")]
+    public bool? SavedQuery { get; set; }
 
     private List<TourPackageModel> Packages = new();
     private string SearchQuery = string.Empty;
@@ -402,7 +430,22 @@
     {
         AppState.OnFavoritesChanged += HandleFavoritesChanged;
         AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
         await LoadToursAsync(forceRefresh: false);
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (AppState.IsOnline && Packages.Count == 0)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await LoadToursAsync(forceRefresh: true);
+                StateHasChanged();
+            });
+            return;
+        }
+        InvokeAsync(StateHasChanged);
     }
 
     private async Task HandlePullRefreshAsync()
@@ -432,6 +475,11 @@
         {
             _handledCodeQuery = CodeQuery.Trim();
             await LookupAndOpenTripCodeAsync(_handledCodeQuery);
+        }
+
+        if (SavedQuery == true)
+        {
+            _onlySaved = true;
         }
     }
 
@@ -481,6 +529,12 @@
     private void HandleFavoriteToggle(TourPackageModel tour)
     {
         AppState.ToggleFavoritePackage(tour.PackageId, tour.ScheduleId, tour.UpcomingSchedules.Select(s => s.ScheduleId));
+        if (AppState.IsOnline &&
+            tour.ScheduleId > 0 &&
+            AppState.IsFavoritePackage(tour.PackageId, tour.ScheduleId, tour.UpcomingSchedules.Select(s => s.ScheduleId)))
+        {
+            _ = TourService.GetTourDetailsAsync(tour.ScheduleId);
+        }
     }
 
     private void ClearAgencyFilter()
@@ -570,6 +624,36 @@
 
             SelectedPackageSchedules = resolvedSchedules;
             SelectedTourDetails = await TourService.GetTourDetailsAsync(tour.ScheduleId);
+            if (SelectedTourDetails == null && !AppState.IsOnline)
+            {
+                SelectedTourDetails = new TourDetailsModel
+                {
+                    ScheduleId = tour.ScheduleId,
+                    PackageId = tour.PackageId,
+                    Title = tour.Title,
+                    CoverImage = tour.CoverImage,
+                    StartDate = tour.StartDate,
+                    StartTime = tour.StartTime,
+                    EndDate = tour.EndDate,
+                    Price = tour.Price,
+                    AgencyName = tour.AgencyName,
+                    TotalSeats = tour.MaxParticipants,
+                    AvailableSeats = tour.SpotsLeft,
+                    Days = tour.EffectiveDays,
+                    Nights = tour.EffectiveNights,
+                    AverageRating = (decimal)tour.Rating,
+                    ReviewsCount = tour.ReviewsCount,
+                    OriginCityName = tour.OriginCityName,
+                    DestinationCityName = tour.DestinationCityName,
+                    IsAgencyVerified = tour.IsGuideVerified,
+                    TripCode = tour.TripCode,
+                    Services = string.IsNullOrWhiteSpace(tour.IncludedFeature)
+                        ? new List<string>()
+                        : new List<string> { tour.IncludedFeature },
+                    SpecialNotes = "Full stop-by-stop itinerary will load automatically next time you view this tour online."
+                };
+            }
+
             if (SelectedTourDetails != null)
             {
                 IsModalVisible = true;
@@ -592,5 +676,6 @@
     {
         AppState.OnFavoritesChanged -= HandleFavoritesChanged;
         AppState.OnRefreshRequested -= HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
     }
 }

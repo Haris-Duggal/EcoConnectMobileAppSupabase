@@ -7,25 +7,43 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using IServices;
 using Models;
+using Models.Agency;
 
 namespace Services
 {
     public class AgencyService : IAgencyService
     {
         private readonly HttpClient _httpClient;
+        private readonly LocalOfflineDbService? _offlineDb;
+        private readonly IConnectivityService? _connectivity;
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
 
-        public AgencyService(HttpClient httpClient)
+        public AgencyService(
+            HttpClient httpClient,
+            LocalOfflineDbService? offlineDb = null,
+            IConnectivityService? connectivity = null)
         {
             _httpClient = httpClient;
+            _offlineDb = offlineDb;
+            _connectivity = connectivity;
         }
 
         public async Task<AgencyResponseModel?> GetAgencyProfileAsync(string googleUserId)
         {
+            if (string.IsNullOrWhiteSpace(googleUserId))
+                return null;
+
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetAgencyProfileAsync(googleUserId)
+                    : null;
+            }
+
             try
             {
                 var response = await _httpClient.PostAsJsonAsync(
@@ -35,12 +53,22 @@ namespace Services
                 if (response.IsSuccessStatusCode)
                 {
                     var rows = await response.Content.ReadFromJsonAsync<List<AgencyResponseModel>>(_jsonOptions);
-                    return rows?.FirstOrDefault();
+                    var agency = rows?.FirstOrDefault();
+                    if (agency != null && _offlineDb != null)
+                    {
+                        await _offlineDb.SaveAgencyProfileAsync(googleUserId, agency);
+                    }
+                    return agency;
                 }
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching agency profile: {ex.Message}");
+            }
+
+            if (_offlineDb != null)
+            {
+                return await _offlineDb.GetAgencyProfileAsync(googleUserId);
             }
             return null;
         }

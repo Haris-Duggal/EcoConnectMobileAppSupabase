@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 
@@ -21,6 +21,15 @@ namespace Models.Booking
         public int? Days { get; set; }
         public int? Nights { get; set; }
         public string? AgencyName { get; set; }
+        public string? TripCode { get; set; }
+        public string? AgencyPhone { get; set; }
+        public string? AgencyLogoUrl { get; set; }
+        public bool IsAgencyVerified { get; set; }
+        public bool IsCachedOffline { get; set; }
+        public DateTime? LastSyncedAtUtc { get; set; }
+        public bool IsCheckedIn { get; set; }
+        public DateTime? CheckedInAtUtc { get; set; }
+        public bool IsCheckInPendingSync { get; set; }
         public List<string> SelectedAddons { get; set; } = new();
 
         public string FormattedDuration =>
