@@ -59,7 +59,8 @@ namespace MobileApp
 #endif
                 var client = new HttpClient(handler)
                 {
-                    BaseAddress = new Uri(supabaseRestUrl)
+                    BaseAddress = new Uri(supabaseRestUrl),
+                    Timeout = TimeSpan.FromSeconds(15)
                 };
 
                 if (!string.IsNullOrEmpty(supabaseApiKey))
@@ -70,6 +71,12 @@ namespace MobileApp
 
                 return client;
             });
+
+            // ── Offline & Connectivity Services ──
+            builder.Services.AddSingleton<global::IServices.IConnectivityService, MobileApp.Services.MauiConnectivityService>();
+            builder.Services.AddSingleton<global::Services.LocalOfflineDbService>();
+            builder.Services.AddScoped<global::IServices.IOfflineTripSyncService, global::Services.OfflineTripSyncService>();
+            builder.Services.AddSingleton<MobileApp.Services.OutboxSyncCoordinator>();
 
             // ── Storage & Auth Services ──
             builder.Services.AddSingleton<global::IServices.IR2StorageService, global::Services.R2StorageService>();

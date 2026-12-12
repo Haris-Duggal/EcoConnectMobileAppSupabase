@@ -4,6 +4,7 @@
 @inject IFeedService FeedService
 @inject IAuthService AuthService
 @inject MobileApp.Services.AppStateService AppState
+@inject NavigationManager Navigation
 @inject HttpClient Http
 @inject IJSRuntime JSRuntime
 @implements IDisposable
@@ -70,24 +71,55 @@
     else
     {
         <div class="eco-feed-enter">
-            <StoryCarousel Stories="Stories" OnStoryClicked="HandleStoryClicked" />
-
-            @if (Timeline.Count == 0)
+            @if (!AppState.IsOnline && Timeline.Count == 0 && Stories.Count == 0)
             {
-                <div class="mx-4 my-6 bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/30 text-center shadow-xs flex flex-col items-center gap-2">
-                    <span class="material-symbols-outlined text-outline text-4xl">photo_library</span>
-                    <p class="text-on-surface-variant text-sm font-medium">No community updates yet.</p>
-                    <p class="text-xs text-on-surface-variant/75">Check back soon for expedition photos and stories from eco-agencies.</p>
+                <div class="mx-4 my-6 bg-surface-container-lowest rounded-3xl p-6 border border-primary/15 text-center shadow-sm flex flex-col items-center gap-3.5">
+                    <div class="w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-800 flex items-center justify-center">
+                        <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">offline_pin</span>
+                    </div>
+                    <div class="space-y-1">
+                        <h2 class="text-base font-bold text-primary">You're Offline — Active Trip Companion Ready</h2>
+                        <p class="text-xs text-on-surface-variant leading-relaxed max-w-xs mx-auto">
+                            Live social stories and community feeds require internet, but your confirmed trips, booking passes, full itineraries, and expedition chats are available offline.
+                        </p>
+                    </div>
+                    <div class="w-full flex flex-col gap-2 pt-1 max-w-xs">
+                        <button type="button"
+                                @onclick='() => Navigation.NavigateTo("/trips")'
+                                class="w-full py-3 rounded-full bg-primary text-on-primary text-xs font-bold shadow-md active:scale-95 transition-transform flex items-center justify-center gap-1.5">
+                            <span class="material-symbols-outlined text-[18px]">luggage</span>
+                            <span>Open My Saved Trips</span>
+                        </button>
+                        <button type="button"
+                                @onclick='() => Navigation.NavigateTo("/explore?saved=true")'
+                                class="w-full py-2.5 rounded-full bg-surface-container text-primary text-xs font-semibold border border-primary/15 active:scale-95 transition-transform flex items-center justify-center gap-1.5">
+                            <span class="material-symbols-outlined text-[17px]">favorite</span>
+                            <span>View Saved Wishlist</span>
+                        </button>
+                    </div>
                 </div>
             }
             else
             {
-                <section class="flex flex-col w-full pt-1">
-                    @foreach (var post in Timeline)
-                    {
-                        <PostCard Post="post" OnLikeToggle="HandleLikeToggle" />
-                    }
-                </section>
+                <StoryCarousel Stories="Stories" OnStoryClicked="HandleStoryClicked" />
+
+                @if (Timeline.Count == 0)
+                {
+                    <div class="mx-4 my-6 bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/30 text-center shadow-xs flex flex-col items-center gap-2">
+                        <span class="material-symbols-outlined text-outline text-4xl">photo_library</span>
+                        <p class="text-on-surface-variant text-sm font-medium">No community updates yet.</p>
+                        <p class="text-xs text-on-surface-variant/75">Check back soon for expedition photos and stories from eco-agencies.</p>
+                    </div>
+                }
+                else
+                {
+                    <section class="flex flex-col w-full pt-1">
+                        @foreach (var post in Timeline)
+                        {
+                            <PostCard Post="post" OnLikeToggle="HandleLikeToggle" />
+                        }
+                    </section>
+                }
             }
         </div>
     }
@@ -151,7 +183,22 @@
     protected override async Task OnInitializedAsync()
     {
         AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
         await LoadDataAsync(forceRefresh: false);
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (AppState.IsOnline && Timeline.Count == 0 && Stories.Count == 0)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await LoadDataAsync(forceRefresh: true);
+                StateHasChanged();
+            });
+            return;
+        }
+        InvokeAsync(StateHasChanged);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -189,6 +236,15 @@
             return;
         }
 
+        if (!AppState.IsOnline && (AppState.CachedTimeline == null || AppState.CachedTimeline.Count == 0))
+        {
+            Stories = AppState.CachedStories ?? new List<StoryModel>();
+            Timeline = AppState.CachedTimeline ?? new List<PostModel>();
+            LoadErrorMessage = null;
+            IsLoading = false;
+            return;
+        }
+
         IsLoading = true;
         LoadErrorMessage = null;
         try
@@ -218,6 +274,7 @@
     public void Dispose()
     {
         AppState.OnRefreshRequested -= HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
     }
 
     private List<StoryModel> GetAgencyStories(string agencyId) =>

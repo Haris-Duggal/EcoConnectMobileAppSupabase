@@ -13,19 +13,36 @@ namespace Services
     public class ScheduleService : IScheduleService
     {
         private readonly HttpClient _http;
+        private readonly LocalOfflineDbService? _offlineDb;
+        private readonly IConnectivityService? _connectivity;
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
 
-        public ScheduleService(HttpClient http)
+        public ScheduleService(
+            HttpClient http,
+            LocalOfflineDbService? offlineDb = null,
+            IConnectivityService? connectivity = null)
         {
             _http = http;
+            _offlineDb = offlineDb;
+            _connectivity = connectivity;
         }
 
         public async Task<List<ScheduleResponseModel>> GetAgencySchedulesAsync(string agencyId)
         {
+            if (string.IsNullOrWhiteSpace(agencyId))
+                return new List<ScheduleResponseModel>();
+
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetAgencySchedulesAsync(agencyId)
+                    : new List<ScheduleResponseModel>();
+            }
+
             try
             {
                 var response = await _http.PostAsJsonAsync(
@@ -85,12 +102,22 @@ namespace Services
                         catch { }
                     }
 
+                    if (_offlineDb != null)
+                    {
+                        await _offlineDb.SaveAgencySchedulesAsync(agencyId, schedules);
+                    }
+
                     return schedules;
                 }
             }
             catch
             {
-                // Ignore API errors
+                // Ignore API errors and fall back to SQLite cache
+            }
+
+            if (_offlineDb != null)
+            {
+                return await _offlineDb.GetAgencySchedulesAsync(agencyId);
             }
 
             return new List<ScheduleResponseModel>();

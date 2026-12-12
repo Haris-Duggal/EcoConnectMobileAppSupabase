@@ -1,9 +1,12 @@
 @page "/wall"
 @using Models
+@using Models.Booking
 @using IServices
+@using MobileApp.Services
 @inject IAuthService AuthService
 @inject IBookingService BookingService
-@inject MobileApp.Services.AppStateService AppState
+@inject AppStateService AppState
+@inject OutboxSyncCoordinator OutboxCoordinator
 @implements IDisposable
 
 <PageTitle>EcoConnect - Trip Wall</PageTitle>
@@ -52,18 +55,21 @@
             <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
         </div>
     }
-    else if (!_completedTrips.Any())
+    else if (!_wallTrips.Any())
     {
         <div class="text-center py-10">
             <span class="material-symbols-outlined text-6xl text-outline-variant mb-2">no_photography</span>
             <h3 class="text-headline-sm text-primary">No Trip Walls Yet</h3>
-            <p class="text-body-sm text-on-surface-variant">Complete a trip to unlock its photo wall.</p>
+            <p class="text-body-sm text-on-surface-variant">Book and confirm an expedition to unlock its photo wall.</p>
         </div>
     }
     else
     {
-        var pinnedTrip = _selectedTrip ?? _completedTrips.First();
+        var pinnedTrip = _selectedTrip ?? _wallTrips.First();
         var pinnedPhotosCount = GetTripPhotoCount(pinnedTrip);
+        var pinnedQueued = pinnedTrip.ScheduleId.HasValue
+            ? _queuedPhotos.Where(q => q.ScheduleId == pinnedTrip.ScheduleId.Value).ToList()
+            : new List<OfflinePhotoQueueItemModel>();
 
         <!-- Featured Memory Hero Card -->
         <section>
@@ -78,9 +84,10 @@
             </div>
             
             <article class="relative rounded-2xl overflow-hidden shadow-md group border border-primary/10 bg-surface-container-lowest">
-                <div class="aspect-[16/10] w-full relative overflow-hidden">
+                <div class="aspect-[16/10] w-full relative overflow-hidden bg-gradient-to-br from-[#1e3b2f] via-[#274a3b] to-[#3f624e]">
                     <img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out" 
-                         src="@GetTripCoverImage(pinnedTrip)">
+                         src="@GetTripCoverImage(pinnedTrip)"
+                         onerror="this.style.display='none';" />
                     
                     <div class="absolute inset-0 bg-gradient-to-t from-primary/90 via-primary/30 to-transparent"></div>
                     
@@ -89,6 +96,13 @@
                             <span class="material-symbols-outlined text-[16px] text-secondary">verified</span>
                             <span>EcoConnect Verified</span>
                         </div>
+                        @if (pinnedQueued.Count > 0)
+                        {
+                            <div class="px-2.5 py-1 rounded-full bg-amber-500/90 text-white text-[11px] font-bold shadow-sm flex items-center gap-1">
+                                <span class="material-symbols-outlined text-[13px]">schedule</span>
+                                <span>@pinnedQueued.Count queued</span>
+                            </div>
+                        }
                     </div>
                     
                     <div class="absolute bottom-3 left-3 right-3 p-3.5 rounded-xl bg-surface-container-lowest/85 backdrop-blur-md border border-white/60 shadow-lg">
@@ -105,6 +119,72 @@
             </article>
         </section>
 
+        <!-- Queued Offline Uploads for Selected Trip -->
+        @if (pinnedQueued.Any())
+        {
+            <section class="mt-6 space-y-3">
+                <div class="flex items-center justify-between px-1">
+                    <div class="flex items-center gap-2">
+                        <span class="material-symbols-outlined text-amber-700 text-lg">cloud_upload</span>
+                        <h3 class="text-headline-sm font-headline-sm text-primary">Queued Offline Uploads (@pinnedQueued.Count)</h3>
+                    </div>
+                    @if (AppState.IsOnline)
+                    {
+                        <button type="button"
+                                @onclick="FlushQueuedPhotosNowAsync"
+                                disabled="@AppState.IsSyncingOutbox"
+                                class="px-3 py-1 rounded-full bg-primary text-on-primary text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-transform disabled:opacity-50">
+                            <span class="material-symbols-outlined text-[14px] @(AppState.IsSyncingOutbox ? "animate-spin" : "")">sync</span>
+                            <span>Sync Now</span>
+                        </button>
+                    }
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    @foreach (var q in pinnedQueued)
+                    {
+                        <div class="rounded-2xl overflow-hidden border border-amber-500/35 bg-surface-container-lowest shadow-xs flex flex-col">
+                            <div class="aspect-square relative bg-surface-container flex items-center justify-center overflow-hidden">
+                                @if (!string.IsNullOrEmpty(q.PreviewDataUri))
+                                {
+                                    <img src="@q.PreviewDataUri" class="w-full h-full object-cover" alt="@q.FileName" />
+                                }
+                                else
+                                {
+                                    <div class="flex flex-col items-center gap-1 text-on-surface-variant p-3 text-center">
+                                        <span class="material-symbols-outlined text-3xl text-amber-700">photo</span>
+                                        <span class="text-[10px] truncate max-w-full">@q.FileName</span>
+                                    </div>
+                                }
+                                <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-amber-500/95 text-white text-[10px] font-bold flex items-center gap-1 shadow-xs">
+                                    <span class="material-symbols-outlined text-[12px]">schedule</span>
+                                    <span>Queued</span>
+                                </span>
+                                <button type="button"
+                                        @onclick="() => RemoveQueuedPhotoAsync(q)"
+                                        aria-label="Remove queued photo"
+                                        class="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/55 text-white flex items-center justify-center active:scale-90">
+                                    <span class="material-symbols-outlined text-[15px]">delete</span>
+                                </button>
+                            </div>
+                            <div class="p-2.5 text-[11px] space-y-0.5">
+                                @if (!string.IsNullOrWhiteSpace(q.Caption))
+                                {
+                                    <div class="font-semibold text-on-surface line-clamp-2">@q.Caption</div>
+                                }
+                                else
+                                {
+                                    <div class="text-on-surface-variant italic">Auto-uploads when online</div>
+                                }
+                                <div class="text-[10px] text-amber-800 font-medium">
+                                    @AppStateService.FormatRelativeSyncTime(q.CreatedAtUtc)
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
         <!-- Uploaded Memories Gallery for Selected Trip -->
         @if (_wallMedia.Any(m => m.ScheduleId == pinnedTrip.ScheduleId))
         {
@@ -116,10 +196,14 @@
                 <div class="grid grid-cols-2 gap-3">
                     @foreach (var media in _wallMedia.Where(m => m.ScheduleId == pinnedTrip.ScheduleId))
                     {
-                        <div class="rounded-2xl overflow-hidden border border-primary/10 bg-surface-container-lowest shadow-xs aspect-square relative">
-                            <img src="@media.ImageUrl" class="w-full h-full object-cover" alt="Trip memory" />
-                            <div class="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-lg bg-black/50 backdrop-blur-xs text-white text-[10px]">
-                                @media.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")
+                        <div class="rounded-2xl overflow-hidden border border-primary/10 bg-surface-container-lowest shadow-xs aspect-square relative bg-surface-container">
+                            <img src="@media.ImageUrl" class="w-full h-full object-cover" alt="Trip memory" onerror="this.style.display='none';" />
+                            <div class="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-lg bg-black/55 backdrop-blur-xs text-white text-[10px]">
+                                @if (!string.IsNullOrWhiteSpace(media.Caption))
+                                {
+                                    <div class="font-semibold line-clamp-1">@media.Caption</div>
+                                }
+                                <div class="opacity-85">@media.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")</div>
                             </div>
                         </div>
                     }
@@ -127,23 +211,25 @@
             </section>
         }
 
-        <!-- Masonry Grid of Attended Trip Cards -->
+        <!-- Masonry Grid of Attended / Active Trip Cards -->
         <section class="mt-6">
             <div class="flex items-center justify-between mb-3 px-1">
-                <h3 class="text-headline-sm font-headline-sm text-primary">Attended Trips</h3>
-                <span class="text-label-sm font-label-sm text-on-surface-variant">@_completedTrips.Count Collective Trip Walls</span>
+                <h3 class="text-headline-sm font-headline-sm text-primary">Your Trips</h3>
+                <span class="text-label-sm font-label-sm text-on-surface-variant">@_wallTrips.Count Collective Trip Walls</span>
             </div>
             
             <div class="grid grid-cols-2 gap-3.5">
-                @foreach (var trip in _completedTrips)
+                @foreach (var trip in _wallTrips)
                 {
                     var photoCount = GetTripPhotoCount(trip);
                     var isSelected = pinnedTrip.BookingId == trip.BookingId;
+                    var isCompleted = string.Equals(trip.Status, "Completed", StringComparison.OrdinalIgnoreCase);
                     <article @onclick="() => _selectedTrip = trip"
                              class="bg-surface-container-lowest rounded-2xl overflow-hidden border @(isSelected ? "border-primary ring-2 ring-primary/20" : "border-primary/10") shadow-sm flex flex-col group cursor-pointer active:scale-[0.98] transition-transform">
-                        <div class="relative aspect-[4/5] overflow-hidden">
+                        <div class="relative aspect-[4/5] overflow-hidden bg-gradient-to-br from-[#1e3b2f] via-[#274a3b] to-[#3f624e]">
                             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" 
-                                 src="@GetTripCoverImage(trip)">
+                                 src="@GetTripCoverImage(trip)"
+                                 onerror="this.style.display='none';" />
                             
                             <div class="absolute inset-0 bg-gradient-to-t from-primary/80 via-transparent to-black/20"></div>
                             
@@ -155,7 +241,7 @@
                         <div class="p-3">
                             <div class="flex items-center gap-1 text-secondary text-label-sm font-label-sm mb-1">
                                 <span class="material-symbols-outlined text-xs">verified</span>
-                                <span>Your Attended Expedition</span>
+                                <span>@(isCompleted ? "Completed Expedition" : "Active Trip")</span>
                             </div>
                             <h4 class="text-label-lg font-label-lg text-primary truncate">@trip.Title</h4>
                             <p class="text-body-sm font-body-sm text-on-surface-variant truncate">@trip.StartDate?.ToString("MMM dd, yyyy")</p>
@@ -168,40 +254,131 @@
         <section class="my-6 text-center">
             <button type="button"
                     disabled="@_isUploading"
-                    @onclick="HandleUploadMemoryAsync"
+                    @onclick="PickPhotoForStagingAsync"
                     class="w-full py-4 px-6 rounded-full bg-primary text-surface font-label-lg text-label-lg flex items-center justify-center gap-2 shadow-md hover:bg-primary-container active:scale-[0.98] transition-all disabled:opacity-60">
                 @if (_isUploading)
                 {
                     <span class="material-symbols-outlined animate-spin text-xl">refresh</span>
-                    <span>Uploading Memory...</span>
+                    <span>Saving Memory...</span>
                 }
                 else
                 {
                     <span class="material-symbols-outlined text-xl">photo_camera</span>
-                    <span>Upload Trip Memory to Wall</span>
+                    <span>@(AppState.IsOnline ? "Upload Trip Memory to Wall" : "Capture / Queue Photo Offline")</span>
                 }
             </button>
             <p class="text-label-sm font-label-sm text-outline mt-2 flex items-center justify-center gap-1">
-                <span class="material-symbols-outlined text-xs">verified</span> 
-                Uploading to: @(pinnedTrip.Title)
+                <span class="material-symbols-outlined text-xs">@(AppState.IsOnline ? "verified" : "schedule_send")</span> 
+                @(AppState.IsOnline ? $"Uploading to: {pinnedTrip.Title}" : $"Staging offline for: {pinnedTrip.Title}")
             </p>
         </section>
     }
 </div>
+
+<!-- Photo Staging & Caption Modal -->
+@if (_stagedPhotoBytes != null && _stagedTargetTrip != null)
+{
+    <div class="fixed inset-0 z-[125] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+         @onclick="CancelStaging">
+        <div class="bg-surface-container-lowest w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4"
+             @onclick:stopPropagation="true"
+             style="padding-bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1rem));">
+            <div class="flex items-center justify-between pb-3 border-b border-outline-variant/20">
+                <div>
+                    <h3 class="text-base font-bold text-primary">@(AppState.IsOnline ? "Post Trip Memory" : "Stage Offline Photo")</h3>
+                    <p class="text-[11px] text-on-surface-variant truncate">@_stagedTargetTrip.Title</p>
+                </div>
+                <button type="button" @onclick="CancelStaging" class="w-8 h-8 rounded-full hover:bg-surface-container flex items-center justify-center text-outline">
+                    <span class="material-symbols-outlined text-lg">close</span>
+                </button>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_stagedPreviewDataUri))
+            {
+                <div class="w-full max-h-56 rounded-2xl overflow-hidden bg-surface-container flex items-center justify-center border border-outline-variant/30">
+                    <img src="@_stagedPreviewDataUri" class="w-full h-56 object-cover" alt="Selected memory" />
+                </div>
+            }
+
+            <div class="space-y-1.5">
+                <label class="text-xs font-bold text-primary block">Caption (Optional)</label>
+                <input type="text"
+                       maxlength="220"
+                       placeholder="e.g. Sheosar Lake camp, Deosai Plateau"
+                       @bind="_stagedCaption"
+                       class="w-full h-11 px-3.5 rounded-2xl bg-surface-container border border-outline-variant/40 text-xs text-on-surface placeholder:text-outline focus:outline-none focus:border-primary" />
+            </div>
+
+            @if (!AppState.IsOnline)
+            {
+                <div class="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/25 text-[11px] text-amber-950 flex items-center gap-2">
+                    <span class="material-symbols-outlined text-base text-amber-700 shrink-0">schedule_send</span>
+                    <span>You're offline. This photo will be saved locally and auto-uploaded when internet returns.</span>
+                </div>
+            }
+
+            <div class="flex gap-2.5">
+                <button type="button" @onclick="CancelStaging" class="flex-1 py-3 rounded-full bg-surface-container text-on-surface font-semibold text-xs active:scale-95 transition-transform">
+                    Cancel
+                </button>
+                <button type="button"
+                        @onclick="ConfirmUploadOrQueueAsync"
+                        disabled="@_isUploading"
+                        class="flex-[1.5] py-3 rounded-full bg-primary text-on-primary font-bold text-xs shadow-md active:scale-95 transition-transform flex items-center justify-center gap-1.5 disabled:opacity-50">
+                    @if (_isUploading)
+                    {
+                        <span class="material-symbols-outlined animate-spin text-sm">refresh</span>
+                        <span>Saving...</span>
+                    }
+                    else
+                    {
+                        <span class="material-symbols-outlined text-sm">@(AppState.IsOnline ? "cloud_upload" : "save")</span>
+                        <span>@(AppState.IsOnline ? "Upload to Trip Wall" : "Queue for Auto-Upload")</span>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+}
 
 @code {
     private bool _isLoading = true;
     private bool _isUploading = false;
     private string? _statusMessage;
     private bool _isSuccess;
-    private List<BookingResponseModel> _completedTrips = new();
+    private List<BookingResponseModel> _wallTrips = new();
     private List<TripWallMediaModel> _wallMedia = new();
+    private List<OfflinePhotoQueueItemModel> _queuedPhotos = new();
     private BookingResponseModel? _selectedTrip;
+
+    private byte[]? _stagedPhotoBytes;
+    private string _stagedFileName = string.Empty;
+    private string _stagedContentType = "image/jpeg";
+    private string? _stagedPreviewDataUri;
+    private string _stagedCaption = string.Empty;
+    private BookingResponseModel? _stagedTargetTrip;
 
     protected override async Task OnInitializedAsync()
     {
         AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
+        AppState.OnOutboxStateChanged += HandleOutboxChanged;
         await LoadTripWallAsync(forceRefresh: false);
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleOutboxChanged()
+    {
+        if (AppState.IsSyncingOutbox) return;
+        _ = InvokeAsync(async () =>
+        {
+            await LoadTripWallAsync(forceRefresh: AppState.IsOnline);
+            StateHasChanged();
+        });
     }
 
     private async Task HandlePullRefreshAsync()
@@ -219,13 +396,19 @@
             return;
         }
 
+        try
+        {
+            _queuedPhotos = await BookingService.GetQueuedTripWallPhotosAsync(user.GoogleUserId, includePreview: true);
+        }
+        catch { }
+
         if (!forceRefresh &&
             AppState.CachedMyBookings != null &&
             string.Equals(AppState.CachedBookingsUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase) &&
             AppState.CachedTripWallMedia != null)
         {
-            _completedTrips = AppState.CachedMyBookings.Where(b => b.Status == "Completed").ToList();
-            _selectedTrip ??= _completedTrips.FirstOrDefault();
+            _wallTrips = FilterEligibleWallTrips(AppState.CachedMyBookings);
+            _selectedTrip ??= _wallTrips.FirstOrDefault();
             _wallMedia = AppState.CachedTripWallMedia;
             _isLoading = false;
             return;
@@ -246,10 +429,13 @@
                 AppState.CachedBookingsUserId = user.GoogleUserId;
             }
 
-            _completedTrips = allBookings.Where(b => b.Status == "Completed").ToList();
-            _selectedTrip = _completedTrips.FirstOrDefault();
+            _wallTrips = FilterEligibleWallTrips(allBookings);
+            if (_selectedTrip == null || !_wallTrips.Any(t => t.ScheduleId == _selectedTrip.ScheduleId))
+            {
+                _selectedTrip = _wallTrips.FirstOrDefault();
+            }
 
-            var scheduleIds = _completedTrips
+            var scheduleIds = _wallTrips
                 .Where(t => t.ScheduleId.HasValue)
                 .Select(t => t.ScheduleId!.Value)
                 .Distinct()
@@ -269,6 +455,21 @@
         {
             _isLoading = false;
         }
+    }
+
+    private static List<BookingResponseModel> FilterEligibleWallTrips(IEnumerable<BookingResponseModel> bookings)
+    {
+        return bookings
+            .Where(b => b.ScheduleId.HasValue &&
+                        (string.Equals(b.Status, "Completed", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(b.Status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(b.Status, "Paid", StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(b => string.Equals(b.Status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(b.Status, "Paid", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+            .ThenByDescending(b => b.StartDate)
+            .GroupBy(b => b.ScheduleId!.Value)
+            .Select(g => g.First())
+            .ToList();
     }
 
     private int GetTripPhotoCount(BookingResponseModel trip)
@@ -291,10 +492,10 @@
             : "https://images.unsplash.com/photo-1542332213-9b5a5a3fad35?auto=format&fit=crop&q=80&w=800";
     }
 
-    private async Task HandleUploadMemoryAsync()
+    private async Task PickPhotoForStagingAsync()
     {
         var user = AuthService.CurrentUser;
-        var targetTrip = _selectedTrip ?? _completedTrips.FirstOrDefault();
+        var targetTrip = _selectedTrip ?? _wallTrips.FirstOrDefault();
         if (user == null || targetTrip == null || !targetTrip.ScheduleId.HasValue)
             return;
 
@@ -310,35 +511,107 @@
             if (photo == null)
                 return;
 
-            _isUploading = true;
-            StateHasChanged();
-
             using var stream = await photo.OpenReadAsync();
-            var contentType = string.IsNullOrWhiteSpace(photo.ContentType) ? "image/jpeg" : photo.ContentType;
-            var uploaded = await BookingService.UploadTripWallMediaAsync(
-                targetTrip.ScheduleId.Value,
-                user.GoogleUserId,
-                stream,
-                photo.FileName,
-                contentType);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
 
-            if (uploaded != null)
+            _stagedPhotoBytes = ms.ToArray();
+            _stagedFileName = string.IsNullOrWhiteSpace(photo.FileName) ? "memory.jpg" : photo.FileName;
+            _stagedContentType = string.IsNullOrWhiteSpace(photo.ContentType) ? "image/jpeg" : photo.ContentType;
+            _stagedPreviewDataUri = _stagedPhotoBytes.Length <= 8 * 1024 * 1024
+                ? $"data:{_stagedContentType};base64,{Convert.ToBase64String(_stagedPhotoBytes)}"
+                : null;
+            _stagedCaption = string.Empty;
+            _stagedTargetTrip = targetTrip;
+        }
+        catch (Exception ex)
+        {
+            _isSuccess = false;
+            _statusMessage = $"Unable to open photo: {ex.Message}";
+        }
+    }
+
+    private void CancelStaging()
+    {
+        _stagedPhotoBytes = null;
+        _stagedPreviewDataUri = null;
+        _stagedCaption = string.Empty;
+        _stagedTargetTrip = null;
+    }
+
+    private async Task ConfirmUploadOrQueueAsync()
+    {
+        var user = AuthService.CurrentUser;
+        if (user == null || _stagedPhotoBytes == null || _stagedTargetTrip == null || !_stagedTargetTrip.ScheduleId.HasValue)
+            return;
+
+        var scheduleId = _stagedTargetTrip.ScheduleId.Value;
+        var tripTitle = _stagedTargetTrip.Title;
+        var bytes = _stagedPhotoBytes;
+        var fileName = _stagedFileName;
+        var contentType = _stagedContentType;
+        var caption = string.IsNullOrWhiteSpace(_stagedCaption) ? null : _stagedCaption.Trim();
+
+        _isUploading = true;
+        _statusMessage = null;
+        StateHasChanged();
+
+        try
+        {
+            if (AppState.IsOnline)
             {
-                _wallMedia.Insert(0, uploaded);
-                AppState.CachedTripWallMedia = _wallMedia;
+                using var uploadStream = new MemoryStream(bytes);
+                var uploaded = await BookingService.UploadTripWallMediaAsync(
+                    scheduleId,
+                    user.GoogleUserId,
+                    uploadStream,
+                    fileName,
+                    contentType,
+                    caption);
+
+                if (uploaded != null)
+                {
+                    _wallMedia.Insert(0, uploaded);
+                    AppState.CachedTripWallMedia = _wallMedia;
+                    CancelStaging();
+                    _isSuccess = true;
+                    _statusMessage = "Trip memory uploaded to the wall!";
+                    return;
+                }
+            }
+
+            // Either offline or upload failed mid-drop — stage in SQLite OfflinePhotoQueue
+            using var queueStream = new MemoryStream(bytes);
+            var queued = await BookingService.EnqueueOfflineTripWallPhotoAsync(
+                scheduleId,
+                user.GoogleUserId,
+                tripTitle,
+                queueStream,
+                fileName,
+                contentType,
+                caption);
+
+            CancelStaging();
+
+            if (queued != null)
+            {
+                _queuedPhotos.Insert(0, queued);
+                await OutboxCoordinator.RefreshCountsAsync();
                 _isSuccess = true;
-                _statusMessage = "Trip memory uploaded to the wall!";
+                _statusMessage = AppState.IsOnline
+                    ? "Connection dropped — photo saved to Offline Queue for auto-upload!"
+                    : "Saved offline! Photo will auto-upload to Trip Wall when internet returns.";
             }
             else
             {
                 _isSuccess = false;
-                _statusMessage = "Failed to upload trip memory. Please try again.";
+                _statusMessage = "Failed to stage trip memory offline. Please try again.";
             }
         }
         catch (Exception ex)
         {
             _isSuccess = false;
-            _statusMessage = $"Upload error: {ex.Message}";
+            _statusMessage = $"Error saving memory: {ex.Message}";
         }
         finally
         {
@@ -346,8 +619,23 @@
         }
     }
 
+    private async Task RemoveQueuedPhotoAsync(OfflinePhotoQueueItemModel item)
+    {
+        await BookingService.RemoveQueuedTripWallPhotoAsync(item.QueueId);
+        _queuedPhotos.Remove(item);
+        await OutboxCoordinator.RefreshCountsAsync();
+    }
+
+    private async Task FlushQueuedPhotosNowAsync()
+    {
+        await OutboxCoordinator.FlushNowAsync();
+        await LoadTripWallAsync(forceRefresh: true);
+    }
+
     public void Dispose()
     {
         AppState.OnRefreshRequested -= HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
+        AppState.OnOutboxStateChanged -= HandleOutboxChanged;
     }
 }

@@ -121,7 +121,7 @@
                                     {
                                         <button type="button"
                                                 @onclick="() => RegenerateCodeAsync(schedule)"
-                                                disabled="@(_busyScheduleId == schedule.ScheduleId)"
+                                                disabled="@(!AppState.IsOnline || _busyScheduleId == schedule.ScheduleId)"
                                                 title="Generate new code"
                                                 class="w-8 h-8 rounded-lg bg-surface-container text-primary flex items-center justify-center border border-outline-variant/30 active:scale-90 disabled:opacity-40">
                                             <span class="material-symbols-outlined text-[16px] @(_busyScheduleId == schedule.ScheduleId ? "animate-spin" : "")">autorenew</span>
@@ -138,7 +138,7 @@
                                         <input type="checkbox"
                                                class="w-4 h-4 accent-primary rounded"
                                                checked="@schedule.IsPrivate"
-                                               disabled="@(_busyScheduleId == schedule.ScheduleId)"
+                                               disabled="@(!AppState.IsOnline || _busyScheduleId == schedule.ScheduleId)"
                                                @onchange="e => ToggleAccessSettingAsync(schedule, (bool)(e.Value ?? false), schedule.AutoApproveWithCode)" />
                                     </label>
                                     <label class="flex items-center justify-between gap-2 cursor-pointer py-0.5">
@@ -146,7 +146,7 @@
                                         <input type="checkbox"
                                                class="w-4 h-4 accent-primary rounded"
                                                checked="@schedule.AutoApproveWithCode"
-                                               disabled="@(_busyScheduleId == schedule.ScheduleId)"
+                                               disabled="@(!AppState.IsOnline || _busyScheduleId == schedule.ScheduleId)"
                                                @onchange="e => ToggleAccessSettingAsync(schedule, schedule.IsPrivate, (bool)(e.Value ?? false))" />
                                     </label>
                                 </div>
@@ -155,7 +155,13 @@
 
                         @if (!schedule.IsCancelled)
                         {
-                            <div class="mt-3 pt-2 border-t border-outline-variant/20 flex justify-end">
+                            <div class="mt-3 pt-2 border-t border-outline-variant/20 flex items-center justify-end gap-2">
+                                <button type="button"
+                                        @onclick='() => Navigation.NavigateTo($"/agency/bookings?scheduleId={schedule.ScheduleId}&roster=true")'
+                                        class="px-3.5 py-2 rounded-xl bg-surface-container-high text-primary border border-primary/20 text-xs font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition-transform">
+                                    <span class="material-symbols-outlined text-[16px]">fact_check</span>
+                                    <span>Check-In Roster</span>
+                                </button>
                                 <button type="button" @onclick="() => OpenGroupChatAsync(schedule.ScheduleId)" class="px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition-transform">
                                     <span class="material-symbols-outlined text-[16px]">forum</span>
                                     <span>Group Chat</span>

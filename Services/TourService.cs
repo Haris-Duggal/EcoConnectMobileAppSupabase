@@ -14,19 +14,30 @@ namespace Services
     public class TourService : ITourService
     {
         private readonly HttpClient _http;
+        private readonly LocalOfflineDbService? _offlineDb;
+        private readonly IConnectivityService? _connectivity;
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
 
-        public TourService(HttpClient http)
+        public TourService(HttpClient http, LocalOfflineDbService? offlineDb = null, IConnectivityService? connectivity = null)
         {
             _http = http;
+            _offlineDb = offlineDb;
+            _connectivity = connectivity;
         }
 
         public async Task<List<TourPackageModel>> GetFeaturedToursAsync()
         {
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetMarketplaceToursAsync()
+                    : new List<TourPackageModel>();
+            }
+
             try
             {
                 var response = await _http.PostAsJsonAsync("rpc/sp_api_marketplace_gettours", new { });
@@ -48,6 +59,12 @@ namespace Services
                             await EnrichToursMetadataAsync(tours);
                         }
                     }
+
+                    if (_offlineDb != null)
+                    {
+                        await _offlineDb.SaveMarketplaceToursAsync(tours);
+                    }
+
                     return tours;
                 }
             }
@@ -55,6 +72,12 @@ namespace Services
             {
                 Console.WriteLine($"Error fetching featured tours: {ex.Message}");
             }
+
+            if (_offlineDb != null)
+            {
+                return await _offlineDb.GetMarketplaceToursAsync();
+            }
+
             return new List<TourPackageModel>();
         }
 
@@ -160,17 +183,32 @@ namespace Services
 
         public async Task<TourDetailsModel?> GetTourDetailsAsync(int scheduleId)
         {
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? (await _offlineDb.GetItineraryAsync(scheduleId)).Details
+                    : null;
+            }
+
             try
             {
                 var response = await _http.PostAsJsonAsync(
                     "rpc/sp_api_marketplace_gettourdetails",
                     new { p_schedule_id = scheduleId });
                 if (!response.IsSuccessStatusCode)
-                    return null;
+                {
+                    return _offlineDb != null
+                        ? (await _offlineDb.GetItineraryAsync(scheduleId)).Details
+                        : null;
+                }
 
                 var envelope = await response.Content.ReadFromJsonAsync<TourDetailsRpcEnvelope>(_jsonOptions);
                 if (envelope?.TourInfo == null)
-                    return null;
+                {
+                    return _offlineDb != null
+                        ? (await _offlineDb.GetItineraryAsync(scheduleId)).Details
+                        : null;
+                }
 
                 var info = envelope.TourInfo;
                 var originCity = info.OriginCityName ?? string.Empty;
@@ -184,34 +222,41 @@ namespace Services
 
                 if (string.IsNullOrWhiteSpace(originCity) && string.IsNullOrWhiteSpace(destCity))
                 {
-                    var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(
-                        $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,specialnotes,tripcode,isprivate,autoapprovewithcode,agencies(isverified),packages(packageid,origincityid,destinationcityid,totalreviewscount)",
-                        _jsonOptions);
-                    var citiesTask = LoadCityLookupAsync();
-                    await Task.WhenAll(metaTask, citiesTask);
-
-                    var extraMeta = metaTask.Result?.FirstOrDefault();
-                    var cityLookup = citiesTask.Result;
-
-                    if (extraMeta?.Packages != null)
+                    try
                     {
-                        if (extraMeta.Packages.OriginCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.OriginCityId.Value, out var o))
-                            originCity = o;
-                        if (extraMeta.Packages.DestinationCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.DestinationCityId.Value, out var d))
-                            destCity = d;
-                        if (reviewsCount == 0)
-                            reviewsCount = extraMeta.Packages.TotalReviewsCount;
-                    }
+                        var metaTask = _http.GetFromJsonAsync<List<ScheduleEnrichDto>>(
+                            $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,specialnotes,tripcode,isprivate,autoapprovewithcode,agencies(isverified),packages(packageid,origincityid,destinationcityid,totalreviewscount)",
+                            _jsonOptions);
+                        var citiesTask = LoadCityLookupAsync();
+                        await Task.WhenAll(metaTask, citiesTask);
 
-                    specialNotes ??= extraMeta?.SpecialNotes;
-                    if (string.IsNullOrWhiteSpace(tripCode) && !string.IsNullOrWhiteSpace(extraMeta?.TripCode))
-                        tripCode = extraMeta!.TripCode!;
-                    if (info.IsPrivate == null && extraMeta != null)
-                        isPrivate = extraMeta.IsPrivate;
-                    if (info.AutoApproveWithCode == null && extraMeta != null)
-                        autoApproveWithCode = extraMeta.AutoApproveWithCode;
-                    if (info.IsAgencyVerified == null && extraMeta?.Agencies != null)
-                        isAgencyVerified = extraMeta.Agencies.IsVerified;
+                        var extraMeta = metaTask.Result?.FirstOrDefault();
+                        var cityLookup = citiesTask.Result;
+
+                        if (extraMeta?.Packages != null)
+                        {
+                            if (extraMeta.Packages.OriginCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.OriginCityId.Value, out var o))
+                                originCity = o;
+                            if (extraMeta.Packages.DestinationCityId.HasValue && cityLookup.TryGetValue(extraMeta.Packages.DestinationCityId.Value, out var d))
+                                destCity = d;
+                            if (reviewsCount == 0)
+                                reviewsCount = extraMeta.Packages.TotalReviewsCount;
+                        }
+
+                        specialNotes ??= extraMeta?.SpecialNotes;
+                        if (string.IsNullOrWhiteSpace(tripCode) && !string.IsNullOrWhiteSpace(extraMeta?.TripCode))
+                            tripCode = extraMeta!.TripCode!;
+                        if (info.IsPrivate == null && extraMeta != null)
+                            isPrivate = extraMeta.IsPrivate;
+                        if (info.AutoApproveWithCode == null && extraMeta != null)
+                            autoApproveWithCode = extraMeta.AutoApproveWithCode;
+                        if (info.IsAgencyVerified == null && extraMeta?.Agencies != null)
+                            isAgencyVerified = extraMeta.Agencies.IsVerified;
+                    }
+                    catch (Exception enrichEx)
+                    {
+                        Console.WriteLine($"Secondary tour enrichment skipped for {scheduleId}: {enrichEx.Message}");
+                    }
                 }
 
                 var images = envelope.Images ?? new List<TourImageModel>();
@@ -220,7 +265,7 @@ namespace Services
                     images.Add(new TourImageModel { ImageUrl = info.CoverImage, IsThumbnail = true });
                 }
 
-                return new TourDetailsModel
+                var details = new TourDetailsModel
                 {
                     ScheduleId = info.ScheduleId,
                     PackageId = info.PackageId ?? string.Empty,
@@ -254,10 +299,21 @@ namespace Services
                     Addons = envelope.Addons ?? new List<TourAddonModel>(),
                     Images = images
                 };
+
+                if (_offlineDb != null)
+                {
+                    await _offlineDb.SaveItineraryAsync(details);
+                }
+
+                return details;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching tour details for schedule {scheduleId}: {ex.Message}");
+                if (_offlineDb != null)
+                {
+                    return (await _offlineDb.GetItineraryAsync(scheduleId)).Details;
+                }
                 return null;
             }
         }

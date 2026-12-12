@@ -2,14 +2,18 @@
 @namespace MobileApp.Components.Pages.Agency
 @using Models.Booking
 @using Models.Chat
+@using Models.Package
 @using IServices
-@inject MobileApp.Services.AppStateService AppState
+@using MobileApp.Services
+@inject AppStateService AppState
+@inject OutboxSyncCoordinator OutboxCoordinator
 @inject NavigationManager Navigation
 @inject IAuthService AuthService
 @inject IScheduleService ScheduleService
 @inject IBookingService BookingService
 @inject IChatService ChatService
 @inject IAgencyService AgencyService
+@inject IOfflineTripSyncService OfflineSyncService
 @implements IDisposable
 
 <PageTitle>EcoConnect - Agency Bookings</PageTitle>
@@ -49,14 +53,31 @@
         </div>
     }
 
-    <!-- Search Input -->
-    <div class="relative flex items-center mb-2.5">
-        <span class="material-symbols-outlined absolute left-3.5 text-outline pointer-events-none text-lg">search</span>
-        <input class="w-full h-10 pl-10 pr-4 bg-surface-container-lowest border border-outline-variant/40 rounded-full text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all shadow-xs" 
-               placeholder="Search by traveler name, email, or tour..." 
-               type="text"
-               @bind="_searchKeyword"
-               @bind:event="oninput" />
+    <!-- Search & Departure Schedule Filter -->
+    <div class="space-y-2 mb-2.5">
+        <div class="relative flex items-center">
+            <span class="material-symbols-outlined absolute left-3.5 text-outline pointer-events-none text-lg">search</span>
+            <input class="w-full h-10 pl-10 pr-4 bg-surface-container-lowest border border-outline-variant/40 rounded-full text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all shadow-xs" 
+                   placeholder="Search by traveler name, phone, email, or tour..." 
+                   type="text"
+                   @bind="_searchKeyword"
+                   @bind:event="oninput" />
+        </div>
+
+        @if (_agencySchedules.Count > 0)
+        {
+            <select @bind="_selectedScheduleId"
+                    aria-label="Filter by departure schedule"
+                    class="w-full h-10 px-3.5 rounded-full text-xs font-semibold bg-surface-container-lowest text-primary border border-primary/20 outline-none focus:border-primary">
+                <option value="0">All Departures (@_agencySchedules.Count schedules)</option>
+                @foreach (var sched in _agencySchedules)
+                {
+                    <option value="@sched.ScheduleId">
+                        @(string.IsNullOrWhiteSpace(sched.PackageTitle) ? "Expedition" : sched.PackageTitle) • @sched.StartDate.ToString("MMM dd")@(!string.IsNullOrWhiteSpace(sched.TripCode) ? $" ({sched.TripCode})" : "")
+                    </option>
+                }
+            </select>
+        }
     </div>
 
     <!-- Status Filters (Pending, Confirmed, Cancelled) -->
@@ -69,7 +90,7 @@
         <button type="button" 
                 class="px-3 py-1 rounded-full font-semibold shrink-0 transition-all @(_statusFilter == "Confirmed" ? "bg-emerald-600 text-white shadow-xs" : "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20")"
                 @onclick='() => _statusFilter = "Confirmed"'>
-            Confirmed (@ConfirmedCount)
+            Roster / Confirmed (@ConfirmedCount)
         </button>
         <button type="button" 
                 class="px-3 py-1 rounded-full font-semibold shrink-0 transition-all @(_statusFilter == "Cancelled" ? "bg-rose-600 text-white shadow-xs" : "bg-rose-500/10 text-rose-700 hover:bg-rose-500/20")"
@@ -77,6 +98,49 @@
             Cancelled (@CancelledCount)
         </button>
     </div>
+
+    @if (!_isLoading && _statusFilter == "Confirmed")
+    {
+        var rosterList = GetFilteredBookings().ToList();
+        var checkedInCount = rosterList.Count(b => b.IsCheckedIn);
+        var pendingCheckIns = rosterList.Count(b => b.IsCheckInPendingSync);
+        var progressPct = rosterList.Count > 0 ? (int)Math.Round(checkedInCount * 100.0 / rosterList.Count) : 0;
+
+        <div class="mb-3 p-3.5 rounded-2xl bg-surface-container-lowest border border-primary/15 shadow-xs space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="material-symbols-outlined text-emerald-700 text-lg shrink-0" style="font-variation-settings: 'FILL' 1;">fact_check</span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-bold text-primary truncate">
+                            Attendance: @checkedInCount / @rosterList.Count Checked In
+                        </div>
+                        <div class="text-[11px] text-on-surface-variant flex items-center gap-1.5 flex-wrap">
+                            <span>Offline Check-In Roster Ready</span>
+                            @if (pendingCheckIns > 0)
+                            {
+                                <span class="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-900 font-bold text-[10px]">
+                                    @pendingCheckIns pending sync
+                                </span>
+                            }
+                        </div>
+                    </div>
+                </div>
+                @if (AppState.IsOnline)
+                {
+                    <button type="button"
+                            @onclick="SyncAgencyRostersOfflineAsync"
+                            disabled="@_isSyncingRoster"
+                            class="px-3 py-1.5 rounded-full bg-primary text-on-primary text-[11px] font-bold flex items-center gap-1 shrink-0 active:scale-95 transition-transform disabled:opacity-50">
+                        <span class="material-symbols-outlined text-[14px] @(_isSyncingRoster ? "animate-spin" : "")">sync</span>
+                        <span>@(_isSyncingRoster ? "Syncing..." : "Sync Offline")</span>
+                    </button>
+                }
+            </div>
+            <div class="w-full h-2 rounded-full bg-surface-container overflow-hidden">
+                <div class="h-full bg-emerald-600 transition-all duration-300" style="width: @($"{progressPct}%")"></div>
+            </div>
+        </div>
+    }
 
     @if (_isLoading)
     {
@@ -95,7 +159,9 @@
                     <!-- Top Row: Traveler info & Status Badge -->
                     <div class="flex justify-between items-start gap-2 mb-2.5">
                         <div class="flex items-center gap-2.5 min-w-0">
-                            <img src="@GetAvatarUrl(booking.FullName)" class="w-10 h-10 rounded-full object-cover ring-1 ring-outline-variant/20 shrink-0" />
+                            <img src="@GetAvatarUrl(booking.FullName)"
+                                 onerror="this.onerror=null;this.src='@AppStateService.BuildInitialsAvatarDataUri(booking.FullName)';"
+                                 class="w-10 h-10 rounded-full object-cover ring-1 ring-outline-variant/20 shrink-0" />
                             <div class="min-w-0">
                                 <div class="text-title-sm font-bold text-on-surface truncate">
                                     @(string.IsNullOrEmpty(booking.FullName) ? "Traveler" : booking.FullName)
@@ -149,9 +215,17 @@
 
                         @if (!string.IsNullOrEmpty(booking.PhoneNumber))
                         {
-                            <div class="flex items-center gap-1 text-[11px] text-on-surface-variant/80">
-                                <span class="material-symbols-outlined text-xs">phone</span>
-                                <span>@booking.PhoneNumber</span>
+                            <div class="flex items-center justify-between gap-2 text-[11px] text-on-surface-variant/90 pt-0.5">
+                                <span class="flex items-center gap-1 font-medium">
+                                    <span class="material-symbols-outlined text-xs">phone</span>
+                                    <span>@booking.PhoneNumber</span>
+                                </span>
+                                <button type="button"
+                                        @onclick="() => CallTravelerAsync(booking.PhoneNumber)"
+                                        class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 font-bold text-[10px] flex items-center gap-1 active:scale-95 transition-transform">
+                                    <span class="material-symbols-outlined text-[12px]">call</span>
+                                    <span>Call</span>
+                                </button>
                             </div>
                         }
 
@@ -166,15 +240,35 @@
                                 }
                             </div>
                         }
+                        else if (IsStatusConfirmed(booking.Status))
+                        {
+                            <div class="text-[11px] text-on-surface-variant/75 pt-0.5">
+                                Standard Package (No add-ons)
+                            </div>
+                        }
                     </div>
 
-                    <!-- Status Explanation Strip -->
+                    <!-- Status Explanation / Check-In Strip -->
                     @if (IsStatusConfirmed(booking.Status))
                     {
-                        <div class="mt-2.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-800 flex items-center gap-1.5 font-medium">
-                            <span class="material-symbols-outlined text-sm text-emerald-600">groups</span>
-                            <span>Traveler is active in the expedition group chatroom.</span>
+                        <div class="mt-2.5 flex items-center justify-between gap-2">
+                            <button type="button"
+                                    @onclick="() => TogglePassengerCheckInAsync(booking)"
+                                    class="flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] @(booking.IsCheckedIn ? "bg-emerald-700 text-white shadow-xs" : "bg-surface-container text-primary border border-primary/25 hover:bg-primary/5")">
+                                <span class="material-symbols-outlined text-base">@(booking.IsCheckedIn ? "check_circle" : "radio_button_unchecked")</span>
+                                <span>@(booking.IsCheckedIn ? "Checked In ✓" : "Mark Checked In")</span>
+                                @if (booking.IsCheckInPendingSync)
+                                {
+                                    <span class="material-symbols-outlined text-[13px] text-amber-200" title="Queued for cloud sync">schedule</span>
+                                }
+                            </button>
                         </div>
+                        @if (booking.IsCheckedIn && booking.CheckedInAtUtc.HasValue)
+                        {
+                            <div class="mt-1 text-[10px] text-emerald-800 font-medium text-right">
+                                Checked in at @booking.CheckedInAtUtc.Value.ToLocalTime().ToString("hh:mm tt")@(booking.IsCheckInPendingSync ? " · Pending sync" : "")
+                            </div>
+                        }
                     }
                     else if (IsStatusPending(booking.Status))
                     {
@@ -190,7 +284,7 @@
                         {
                             <button type="button" 
                                     class="flex-1 py-2 px-3 bg-primary text-white rounded-xl text-xs font-bold shadow-xs hover:bg-primary/90 active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    disabled="@(!AppState.IsOnline || _updatingBookingId == booking.BookingId)"
                                     @onclick='() => UpdateStatusAsync(booking, "Confirmed")'>
                                 @if (_updatingBookingId == booking.BookingId)
                                 {
@@ -200,12 +294,12 @@
                                 {
                                     <span class="material-symbols-outlined text-sm">check_circle</span>
                                 }
-                                <span>Confirm & Add to Chat</span>
+                                <span>@(AppState.IsOnline ? "Confirm & Add to Chat" : "Offline")</span>
                             </button>
 
                             <button type="button" 
                                     class="py-2 px-3 bg-surface-container text-rose-700 hover:bg-rose-500/10 rounded-xl text-xs font-semibold border border-rose-500/20 active:scale-95 transition-all flex items-center justify-center gap-1 disabled:opacity-50"
-                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    disabled="@(!AppState.IsOnline || _updatingBookingId == booking.BookingId)"
                                     @onclick='() => RequestCancelBooking(booking)'>
                                 <span class="material-symbols-outlined text-sm">close</span>
                                 <span>Decline</span>
@@ -217,12 +311,12 @@
                                     class="flex-1 py-2 px-3 bg-secondary-container text-on-secondary-container rounded-xl text-xs font-bold shadow-xs active:scale-95 transition-all flex items-center justify-center gap-1.5"
                                     @onclick='() => OpenTripChatAsync(booking)'>
                                 <span class="material-symbols-outlined text-sm">forum</span>
-                                <span>Open Group Chat</span>
+                                <span>Group Chat</span>
                             </button>
 
                             <button type="button" 
                                     class="py-2 px-3 bg-surface-container text-on-surface-variant hover:text-rose-700 rounded-xl text-xs font-medium border border-outline-variant/30 active:scale-95 transition-all flex items-center justify-center gap-1 disabled:opacity-50"
-                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    disabled="@(!AppState.IsOnline || _updatingBookingId == booking.BookingId)"
                                     @onclick='() => RequestCancelBooking(booking)'>
                                 <span class="material-symbols-outlined text-sm">cancel</span>
                                 <span>Cancel</span>
@@ -232,10 +326,10 @@
                         {
                             <button type="button" 
                                     class="flex-1 py-2 px-3 bg-primary/10 text-primary hover:bg-primary/20 rounded-xl text-xs font-bold border border-primary/20 active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                                    disabled="@(_updatingBookingId == booking.BookingId)"
+                                    disabled="@(!AppState.IsOnline || _updatingBookingId == booking.BookingId)"
                                     @onclick='() => UpdateStatusAsync(booking, "Confirmed")'>
                                 <span class="material-symbols-outlined text-sm">restart_alt</span>
-                                <span>Re-Confirm Booking</span>
+                                <span>Re-Confirm</span>
                             </button>
                         }
 
@@ -408,10 +502,17 @@
 }
 
 @code {
+    [SupplyParameterFromQuery(Name = "scheduleId")]
+    public int? ScheduleIdQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "roster")]
+    public bool? RosterQuery { get; set; }
+
     private BookingResponseModel? _bookingToCancel;
 
     private void RequestCancelBooking(BookingResponseModel booking)
     {
+        if (!AppState.IsOnline) return;
         _bookingToCancel = booking;
     }
 
@@ -423,10 +524,13 @@
         await UpdateStatusAsync(b, "Cancelled");
     }
     private bool _isLoading = true;
+    private bool _isSyncingRoster = false;
     private string _agencyId = string.Empty;
     private string _activeTab = "Upcoming";
     private string _statusFilter = "Pending";
     private string _searchKeyword = string.Empty;
+    private int _selectedScheduleId = 0;
+    private List<ScheduleResponseModel> _agencySchedules = new();
     private List<BookingResponseModel> _allBookings = new();
 
     private long? _updatingBookingId;
@@ -434,9 +538,9 @@
     private bool _isSuccessMessage;
     private BookingResponseModel? _selectedBooking;
 
-    private int PendingCount => _allBookings.Count(b => IsStatusPending(b.Status));
-    private int ConfirmedCount => _allBookings.Count(b => IsStatusConfirmed(b.Status));
-    private int CancelledCount => _allBookings.Count(b => IsStatusCancelled(b.Status));
+    private int PendingCount => GetTimeAndScheduleFilteredBookings().Count(b => IsStatusPending(b.Status));
+    private int ConfirmedCount => GetTimeAndScheduleFilteredBookings().Count(b => IsStatusConfirmed(b.Status));
+    private int CancelledCount => GetTimeAndScheduleFilteredBookings().Count(b => IsStatusCancelled(b.Status));
 
     protected override async Task OnInitializedAsync()
     {
@@ -446,8 +550,49 @@
             return;
         }
 
+        if (RosterQuery == true || !AppState.IsOnline)
+        {
+            _statusFilter = "Confirmed";
+        }
+
+        if (ScheduleIdQuery.HasValue && ScheduleIdQuery.Value > 0)
+        {
+            _selectedScheduleId = ScheduleIdQuery.Value;
+        }
+
         AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
+        AppState.OnOutboxStateChanged += HandleOutboxChanged;
         await InitializeAndLoadAsync(forceRefresh: false);
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (RosterQuery == true)
+        {
+            _statusFilter = "Confirmed";
+        }
+        if (ScheduleIdQuery.HasValue && ScheduleIdQuery.Value > 0)
+        {
+            _selectedScheduleId = ScheduleIdQuery.Value;
+        }
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleOutboxChanged()
+    {
+        if (AppState.IsSyncingOutbox || string.IsNullOrEmpty(_agencyId))
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            await LoadBookingsAsync(_agencyId);
+            StateHasChanged();
+        });
     }
 
     private async Task HandlePullRefreshAsync()
@@ -472,6 +617,18 @@
 
         if (!string.IsNullOrEmpty(_agencyId))
         {
+            if (_agencySchedules.Count == 0 || forceRefresh)
+            {
+                try
+                {
+                    _agencySchedules = (await ScheduleService.GetAgencySchedulesAsync(_agencyId))
+                        .Where(s => !s.IsCancelled)
+                        .OrderBy(s => s.StartDate)
+                        .ToList();
+                }
+                catch { }
+            }
+
             if (!forceRefresh &&
                 AppState.CachedAgencyBookings != null &&
                 string.Equals(AppState.CachedAgencyBookingsAgencyId, _agencyId, StringComparison.OrdinalIgnoreCase))
@@ -493,10 +650,11 @@
         try
         {
             var schedules = await ScheduleService.GetAgencySchedulesAsync(agencyId);
+            _agencySchedules = schedules.Where(s => !s.IsCancelled).OrderBy(s => s.StartDate).ToList();
+
             var bookingTasks = schedules.Select(s => BookingService.GetAgencyScheduleBookingsAsync(agencyId, s.ScheduleId));
-            
             var bookingsArrays = await Task.WhenAll(bookingTasks);
-            
+
             _allBookings = bookingsArrays
                 .SelectMany(b => b)
                 .OrderByDescending(b => b.CreatedAt)
@@ -507,6 +665,75 @@
         catch (Exception ex)
         {
             Console.WriteLine($"Error loading agency bookings: {ex.Message}");
+        }
+    }
+
+    private async Task SyncAgencyRostersOfflineAsync()
+    {
+        if (string.IsNullOrEmpty(_agencyId) || !AppState.IsOnline)
+            return;
+
+        _isSyncingRoster = true;
+        _statusMessage = null;
+        StateHasChanged();
+
+        try
+        {
+            var count = await OfflineSyncService.SyncAgencyRosterOfflineAsync(_agencyId);
+            await LoadBookingsAsync(_agencyId);
+            AppState.RecordOfflineSync();
+            _isSuccessMessage = true;
+            _statusMessage = $"Synced {count} confirmed passenger record(s) for offline field check-in.";
+        }
+        catch (Exception ex)
+        {
+            _isSuccessMessage = false;
+            _statusMessage = $"Failed to sync roster offline: {ex.Message}";
+        }
+        finally
+        {
+            _isSyncingRoster = false;
+        }
+    }
+
+    private async Task TogglePassengerCheckInAsync(BookingResponseModel booking)
+    {
+        var nextState = !booking.IsCheckedIn;
+        var nowUtc = nextState ? DateTime.UtcNow : (DateTime?)null;
+
+        booking.IsCheckedIn = nextState;
+        booking.CheckedInAtUtc = nowUtc;
+        booking.IsCheckInPendingSync = !AppState.IsOnline;
+
+        await BookingService.SetPassengerCheckInAsync(booking.BookingId, nextState);
+        booking.IsCheckInPendingSync = !AppState.IsOnline;
+        await OutboxCoordinator.RefreshCountsAsync();
+
+        _isSuccessMessage = true;
+        _statusMessage = nextState
+            ? $"{booking.FullName ?? "Traveler"} checked in{(AppState.IsOnline ? "." : " (queued offline).")}"
+            : $"Cleared check-in for {booking.FullName ?? "traveler"}.";
+    }
+
+    private async Task CallTravelerAsync(string? phone)
+    {
+        if (string.IsNullOrWhiteSpace(phone)) return;
+        var cleanPhone = new string(phone.Where(c => char.IsDigit(c) || c == '+').ToArray());
+        if (string.IsNullOrWhiteSpace(cleanPhone)) return;
+
+        try
+        {
+            if (Microsoft.Maui.ApplicationModel.Communication.PhoneDialer.Default.IsSupported)
+            {
+                Microsoft.Maui.ApplicationModel.Communication.PhoneDialer.Default.Open(cleanPhone);
+                return;
+            }
+            await Microsoft.Maui.ApplicationModel.Launcher.Default.TryOpenAsync($"tel:{cleanPhone}");
+        }
+        catch (Exception ex)
+        {
+            _isSuccessMessage = false;
+            _statusMessage = $"Could not launch dialer for {cleanPhone}: {ex.Message}";
         }
     }
 
@@ -594,20 +821,33 @@
         _selectedBooking = null;
     }
 
-    private IEnumerable<BookingResponseModel> GetFilteredBookings()
+    private IEnumerable<BookingResponseModel> GetTimeAndScheduleFilteredBookings()
     {
-        var now = DateTime.Now;
+        var today = DateTime.Now.Date;
         var list = _allBookings.AsEnumerable();
 
         // 1. Time tab filter
         if (_activeTab == "Upcoming")
         {
-            list = list.Where(b => b.StartDate == null || b.StartDate >= now.Date);
+            list = list.Where(b => b.StartDate == null || b.StartDate.Value.Date >= today);
         }
         else
         {
-            list = list.Where(b => b.StartDate != null && b.StartDate < now.Date);
+            list = list.Where(b => b.StartDate != null && b.StartDate.Value.Date < today);
         }
+
+        // 1.5. Schedule filter
+        if (_selectedScheduleId > 0)
+        {
+            list = list.Where(b => b.ScheduleId == _selectedScheduleId);
+        }
+
+        return list;
+    }
+
+    private IEnumerable<BookingResponseModel> GetFilteredBookings()
+    {
+        var list = GetTimeAndScheduleFilteredBookings();
 
         // 2. Status filter
         if (_statusFilter == "Pending")
@@ -630,6 +870,7 @@
             list = list.Where(b => 
                 (!string.IsNullOrEmpty(b.FullName) && b.FullName.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrEmpty(b.EmailAddress) && b.EmailAddress.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(b.PhoneNumber) && b.PhoneNumber.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrEmpty(b.Title) && b.Title.Contains(kw, StringComparison.OrdinalIgnoreCase))
             );
         }
@@ -651,6 +892,8 @@
 
     private string GetAvatarUrl(string? name)
     {
+        if (!AppState.IsOnline)
+            return AppStateService.BuildInitialsAvatarDataUri(name);
         if (string.IsNullOrWhiteSpace(name)) name = "User";
         return $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(name)}&background=ccebc7&color=07251a";
     }
@@ -665,5 +908,7 @@
     public void Dispose()
     {
         AppState.OnRefreshRequested -= HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
+        AppState.OnOutboxStateChanged -= HandleOutboxChanged;
     }
 }

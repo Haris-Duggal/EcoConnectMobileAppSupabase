@@ -46,7 +46,9 @@ namespace Services
             _ws = new ClientWebSocket();
             _cts = new CancellationTokenSource();
 
-            await _ws.ConnectAsync(new Uri(_realtimeWsUrl), _cts.Token);
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            connectCts.CancelAfter(TimeSpan.FromSeconds(6));
+            await _ws.ConnectAsync(new Uri(_realtimeWsUrl), connectCts.Token);
 
             _ = Task.Run(() => ReceiveLoopAsync(_ws, _cts.Token));
             _ = Task.Run(() => HeartbeatLoopAsync(_ws, _cts.Token));

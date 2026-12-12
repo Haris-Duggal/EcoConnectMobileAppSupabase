@@ -1,5 +1,6 @@
 @inject global::IServices.IAuthService AuthService
 @inject MobileApp.Services.AppStateService AppState
+@inject MobileApp.Services.OutboxSyncCoordinator OutboxCoordinator
 @inject NavigationManager Navigation
 
 @if (_isInitialized)
@@ -32,6 +33,8 @@
             }
             AppState.MarkInitialSessionChecked();
         }
+
+        _ = OutboxCoordinator.InitializeAsync();
 
         var rel = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Trim('/');
         if (AuthService.IsLoggedIn && string.IsNullOrEmpty(rel))

@@ -21,17 +21,28 @@ namespace MobileApp.Services
     public class AppStateService
     {
         private readonly IServices.IAuthService _authService;
+        private readonly IServices.IConnectivityService _connectivityService;
 
-        public AppStateService(IServices.IAuthService authService)
+        public AppStateService(IServices.IAuthService authService, IServices.IConnectivityService connectivityService)
         {
             _authService = authService;
+            _connectivityService = connectivityService;
+            _connectivityService.ConnectivityChanged += HandleConnectivityChanged;
+            LoadLastOfflineSync();
         }
 
         private const string FavoritesPrefKey = "ecoconnect_favorite_schedules";
         private const string FavoritePackagesPrefKey = "ecoconnect_favorite_packages";
+        private const string LastOfflineSyncPrefKey = "ecoconnect_last_offline_sync_utc";
         private readonly HashSet<int> _favoriteScheduleIds = new();
         private readonly HashSet<string> _favoritePackageIds = new(StringComparer.OrdinalIgnoreCase);
         private bool _favoritesLoaded;
+
+        public bool IsOnline => _connectivityService.IsOnline;
+        public DateTime? LastOfflineSyncUtc { get; private set; }
+        public int PendingOutboxCount { get; private set; }
+        public bool IsSyncingOutbox { get; private set; }
+        public string? OutboxSyncNotice { get; private set; }
 
         public AppMode CurrentMode { get; private set; } = AppMode.Tourist;
 
@@ -53,6 +64,8 @@ namespace MobileApp.Services
         public event Action? OnUserDataUpdated;
         public event Action? OnFavoritesChanged;
         public event Action? OnJoinCodeModalChanged;
+        public event Action? OnConnectivityChanged;
+        public event Action? OnOutboxStateChanged;
         public event Func<Task>? OnRefreshRequested;
 
         // ── Page Data Caches (prevent reload on simple tab navigation) ──
@@ -315,6 +328,100 @@ namespace MobileApp.Services
             if (!string.IsNullOrWhiteSpace(agencyName))
                 UserDisplayName = agencyName;
             OnUserDataUpdated?.Invoke();
+        }
+
+        private void HandleConnectivityChanged(bool isOnline)
+        {
+            OnConnectivityChanged?.Invoke();
+            if (isOnline)
+            {
+                _ = TriggerRefreshAsync();
+            }
+        }
+
+        private void LoadLastOfflineSync()
+        {
+            try
+            {
+                var raw = Microsoft.Maui.Storage.Preferences.Default.Get(LastOfflineSyncPrefKey, string.Empty);
+                if (!string.IsNullOrWhiteSpace(raw) &&
+                    DateTime.TryParse(raw, null, System.Globalization.DateTimeStyles.RoundtripKind, out var parsed))
+                {
+                    LastOfflineSyncUtc = parsed.Kind == DateTimeKind.Utc ? parsed : parsed.ToUniversalTime();
+                }
+            }
+            catch { }
+        }
+
+        public void RecordOfflineSync(DateTime? utcNow = null)
+        {
+            var stamp = utcNow ?? DateTime.UtcNow;
+            if (stamp.Kind != DateTimeKind.Utc)
+                stamp = stamp.ToUniversalTime();
+
+            LastOfflineSyncUtc = stamp;
+            try
+            {
+                Microsoft.Maui.Storage.Preferences.Default.Set(LastOfflineSyncPrefKey, stamp.ToString("o"));
+            }
+            catch { }
+
+            OnConnectivityChanged?.Invoke();
+        }
+
+        public void UpdateOutboxState(int pendingCount, bool isSyncing, string? notice = null)
+        {
+            PendingOutboxCount = Math.Max(0, pendingCount);
+            IsSyncingOutbox = isSyncing;
+            if (notice != null)
+            {
+                OutboxSyncNotice = notice;
+            }
+            OnOutboxStateChanged?.Invoke();
+        }
+
+        public void ClearOutboxNotice()
+        {
+            OutboxSyncNotice = null;
+            OnOutboxStateChanged?.Invoke();
+        }
+
+        public static string FormatRelativeSyncTime(DateTime? utcTime)
+        {
+            if (!utcTime.HasValue) return string.Empty;
+            var utc = utcTime.Value.Kind == DateTimeKind.Utc ? utcTime.Value : utcTime.Value.ToUniversalTime();
+            var diff = DateTime.UtcNow - utc;
+            if (diff.TotalSeconds < 60) return "just now";
+            if (diff.TotalMinutes < 60) return $"{Math.Max(1, (int)diff.TotalMinutes)}m ago";
+            if (diff.TotalHours < 24) return $"{Math.Max(1, (int)diff.TotalHours)}h ago";
+            return utc.ToLocalTime().ToString("MMM dd, hh:mm tt");
+        }
+
+        public static string BuildInitialsAvatarDataUri(string? displayName)
+        {
+            var initials = "EC";
+            if (!string.IsNullOrWhiteSpace(displayName))
+            {
+                var parts = displayName.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2)
+                {
+                    initials = $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[1][0])}";
+                }
+                else if (parts[0].Length >= 2)
+                {
+                    initials = parts[0][..2].ToUpperInvariant();
+                }
+                else
+                {
+                    initials = parts[0].ToUpperInvariant();
+                }
+            }
+
+            var svg = $"<svg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'>" +
+                      $"<rect width='96' height='96' rx='48' fill='#ccebc7'/>" +
+                      $"<text x='50%' y='53%' dominant-baseline='middle' text-anchor='middle' font-family='sans-serif' font-size='34' font-weight='700' fill='#07251a'>{System.Net.WebUtility.HtmlEncode(initials)}</text>" +
+                      $"</svg>";
+            return $"data:image/svg+xml;utf8,{Uri.EscapeDataString(svg)}";
         }
     }
 }

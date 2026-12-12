@@ -1,10 +1,12 @@
 @page "/profile"
 @using Models
 @using IServices
+@using MobileApp.Services
 @inject IAuthService AuthService
 @inject ITouristService TouristService
 @inject IBookingService BookingService
-@inject MobileApp.Services.AppStateService AppState
+@inject IOfflineTripSyncService OfflineSyncService
+@inject AppStateService AppState
 @inject NavigationManager Navigation
 @implements IDisposable
 
@@ -47,11 +49,15 @@ else
                         <div class="w-24 h-24 rounded-full p-1 bg-surface-bright ring-2 ring-primary/10 shadow-md">
                             @if (!string.IsNullOrEmpty(_touristProfile.ProfileImageUrl))
                             {
-                                <img class="w-full h-full object-cover rounded-full" src="@_touristProfile.ProfileImageUrl">
+                                <img class="w-full h-full object-cover rounded-full"
+                                     src="@_touristProfile.ProfileImageUrl"
+                                     onerror="this.onerror=null;this.src='@GetOfflineAvatarDataUri()';" />
                             }
                             else
                             {
-                                <img class="w-full h-full object-cover rounded-full" src="https://ui-avatars.com/api/?name=@Uri.EscapeDataString(_touristProfile.FullName ?? "U")&background=ccebc7&color=07251a">
+                                <img class="w-full h-full object-cover rounded-full"
+                                     src="@GetProfileFallbackAvatarUrl(_touristProfile.FullName)"
+                                     onerror="this.onerror=null;this.src='@GetOfflineAvatarDataUri()';" />
                             }
                         </div>
                         <!-- Verified Eco-Traveler Stamp -->
@@ -164,11 +170,15 @@ else
                     <div class="w-11 h-11 rounded-full overflow-hidden bg-primary/10 border border-primary/20 shrink-0">
                         @if (!string.IsNullOrEmpty(_touristProfile?.ProfileImageUrl))
                         {
-                            <img class="w-full h-full object-cover" src="@_touristProfile.ProfileImageUrl" />
+                            <img class="w-full h-full object-cover"
+                                 src="@_touristProfile.ProfileImageUrl"
+                                 onerror="this.onerror=null;this.src='@GetOfflineAvatarDataUri()';" />
                         }
                         else
                         {
-                            <img class="w-full h-full object-cover" src="https://ui-avatars.com/api/?name=@Uri.EscapeDataString(_touristProfile?.FullName ?? "U")&background=ccebc7&color=07251a" />
+                            <img class="w-full h-full object-cover"
+                                 src="@GetProfileFallbackAvatarUrl(_touristProfile?.FullName)"
+                                 onerror="this.onerror=null;this.src='@GetOfflineAvatarDataUri()';" />
                         }
                     </div>
                     <div class="min-w-0">
@@ -212,7 +222,7 @@ else
 
             <!-- Logout at bottom -->
             <div class="pt-4 border-t border-outline-variant/20 mt-auto shrink-0">
-                <button type="button" @onclick="Logout" class="w-full px-4 py-3 rounded-2xl bg-error/10 hover:bg-error/20 text-error border border-error/20 flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
+                <button type="button" @onclick="LogoutAsync" class="w-full px-4 py-3 rounded-2xl bg-error/10 hover:bg-error/20 text-error border border-error/20 flex items-center gap-3 text-label-md font-bold transition-all active:scale-[0.98]">
                     <span class="material-symbols-outlined text-[20px]">logout</span>
                     <span>Log Out</span>
                 </button>
@@ -232,7 +242,22 @@ else
     {
         AppState.OnProfileMenuClicked += HandleOpenMenu;
         AppState.OnRefreshRequested += HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
         await LoadProfileAsync(forceRefresh: false);
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (AppState.IsOnline && _touristProfile == null)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await LoadProfileAsync(forceRefresh: true);
+                StateHasChanged();
+            });
+            return;
+        }
+        InvokeAsync(StateHasChanged);
     }
 
     private async Task HandlePullRefreshAsync()
@@ -278,6 +303,15 @@ else
             else
             {
                 _touristProfile = await TouristService.GetProfileAsync(userId);
+                if (_touristProfile == null && !AppState.IsOnline)
+                {
+                    _touristProfile = new TouristProfileModel
+                    {
+                        GoogleUserId = userId,
+                        FullName = _user.FullName ?? "EcoConnect Traveler",
+                        EmailAddress = _user.EmailAddress ?? string.Empty
+                    };
+                }
                 if (_touristProfile != null)
                 {
                     AppState.CachedTouristProfile = _touristProfile;
@@ -330,9 +364,32 @@ else
         Navigation.NavigateTo("/agency");
     }
 
-    private void Logout()
+    private string GetProfileFallbackAvatarUrl(string? fullName)
+    {
+        var name = string.IsNullOrWhiteSpace(fullName) ? (_user?.FullName ?? "U") : fullName;
+        if (!AppState.IsOnline)
+            return AppStateService.BuildInitialsAvatarDataUri(name);
+        return $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(name)}&background=ccebc7&color=07251a";
+    }
+
+    private string GetOfflineAvatarDataUri()
+    {
+        var name = _touristProfile?.FullName ?? _user?.FullName ?? "U";
+        return AppStateService.BuildInitialsAvatarDataUri(name);
+    }
+
+    private async Task LogoutAsync()
     {
         _isMenuOpen = false;
+        var uid = AuthService.CurrentUser?.GoogleUserId;
+        if (!string.IsNullOrWhiteSpace(uid))
+        {
+            try
+            {
+                await OfflineSyncService.ClearUserOfflineCacheAsync(uid);
+            }
+            catch { }
+        }
         AppState.ClearAllCaches();
         AuthService.Logout();
         Navigation.NavigateTo("/");
@@ -342,5 +399,6 @@ else
     {
         AppState.OnProfileMenuClicked -= HandleOpenMenu;
         AppState.OnRefreshRequested -= HandlePullRefreshAsync;
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
     }
 }

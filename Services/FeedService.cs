@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using IServices;
 using Models;
 using Models.Feed;
+using Services.Serialization;
 
 namespace Services
 {
@@ -455,6 +456,8 @@ namespace Services
         private class CommentUserNestedDto
         {
             public string? FullName { get; set; }
+
+            [JsonConverter(typeof(SingleOrListJsonConverter<CommentTouristAvatarDto>))]
             public List<CommentTouristAvatarDto>? Tourists { get; set; }
         }
 

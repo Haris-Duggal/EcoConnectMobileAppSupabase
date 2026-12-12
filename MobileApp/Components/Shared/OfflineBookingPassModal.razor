@@ -1,0 +1,318 @@
+@using Models.Booking
+@using IServices
+@using MobileApp.Services
+@inject IAuthService AuthService
+
+@if (IsVisible && Booking != null)
+{
+    var tripCodeDisplay = !string.IsNullOrWhiteSpace(Booking.TripCode) ? Booking.TripCode! : "Standard";
+    var travelerName = !string.IsNullOrWhiteSpace(Booking.FullName)
+        ? Booking.FullName!
+        : (AuthService.CurrentUser?.FullName ?? "Verified Traveler");
+    var hasPhone = !string.IsNullOrWhiteSpace(Booking.AgencyPhone);
+
+    <div class="fixed inset-0 z-[125] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+         @onclick="CloseAsync">
+        <div class="bg-surface-container-lowest w-full max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl max-h-[92dvh] flex flex-col"
+             @onclick:stopPropagation="true">
+
+            <!-- Top Verified Ticket Header -->
+            <div class="bg-primary text-on-primary px-5 pt-5 pb-4 shrink-0 relative">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="space-y-1.5">
+                        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/20 text-[10px] font-bold tracking-wider uppercase">
+                            <span class="material-symbols-outlined text-[13px]">offline_pin</span>
+                            <span>Offline Booking Pass</span>
+                        </div>
+                        <h3 class="text-lg font-bold leading-snug tracking-tight">@(string.IsNullOrWhiteSpace(Booking.Title) ? "Confirmed Expedition" : Booking.Title)</h3>
+                        <p class="text-xs text-white/80 flex items-center gap-1.5 flex-wrap">
+                            <span>@(Booking.StartDate.HasValue ? Booking.StartDate.Value.ToString("MMM dd, yyyy") : "Upcoming")</span>
+                            @if (Booking.StartTime.HasValue)
+                            {
+                                <span>• @DateTime.Today.Add(Booking.StartTime.Value).ToString("hh:mm tt")</span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(Booking.FormattedDuration))
+                            {
+                                <span>• @Booking.FormattedDuration</span>
+                            }
+                        </p>
+                    </div>
+                    <button type="button"
+                            @onclick="CloseAsync"
+                            aria-label="Close booking pass"
+                            class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0 active:scale-95 transition-transform">
+                        <span class="material-symbols-outlined text-lg">close</span>
+                    </button>
+                </div>
+
+                <div class="mt-3 pt-3 border-t border-white/15 flex items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="material-symbols-outlined text-[16px] text-emerald-300 shrink-0" style="font-variation-settings: 'FILL' 1;">@(Booking.IsAgencyVerified ? "verified" : "storefront")</span>
+                        <span class="font-semibold truncate">@(string.IsNullOrWhiteSpace(Booking.AgencyName) ? "EcoConnect Partner" : Booking.AgencyName)</span>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-100 text-[10px] font-bold shrink-0">
+                        Works without internet
+                    </span>
+                </div>
+            </div>
+
+            <!-- Scrollable Pass Body -->
+            <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4 custom-scrollbar"
+                 style="padding-bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1rem));">
+
+                <!-- High-Contrast Verification Grid -->
+                <div class="rounded-2xl bg-surface-container-low border border-outline-variant/30 p-3.5 space-y-3">
+                    <div class="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Booking ID</span>
+                            <span class="font-mono text-sm font-extrabold text-primary">#@Booking.BookingId</span>
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Trip Code</span>
+                            <div class="flex items-center gap-1.5">
+                                <span class="font-mono text-sm font-extrabold text-primary">@tripCodeDisplay</span>
+                                @if (!string.IsNullOrWhiteSpace(Booking.TripCode))
+                                {
+                                    <button type="button"
+                                            @onclick="CopyTripCodeAsync"
+                                            class="px-1.5 py-0.5 rounded-md bg-surface-container text-[10px] font-bold text-primary border border-primary/15 active:scale-95 transition-transform">
+                                        @(_copiedCode ? "Copied" : "Copy")
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Confirmation Status</span>
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 mt-0.5 rounded-full bg-emerald-500/15 text-emerald-800 text-[11px] font-bold">
+                                <span class="material-symbols-outlined text-[13px]">check_circle</span>
+                                <span>@Booking.Status</span>
+                            </span>
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Payment Status</span>
+                            <span class="inline-flex items-center px-2 py-0.5 mt-0.5 rounded-full bg-secondary-container/70 text-on-secondary-container text-[11px] font-bold">
+                                @Booking.PaymentStatus
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="pt-2.5 border-t border-outline-variant/25 flex items-center justify-between gap-2 text-xs">
+                        <div class="min-w-0">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Traveler</span>
+                            <span class="font-bold text-on-surface truncate block">@travelerName</span>
+                        </div>
+                        <div class="text-right shrink-0">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Amount Paid</span>
+                            <span class="text-sm font-extrabold text-primary">PKR @Booking.TotalAmount.ToString("N0")</span>
+                        </div>
+                    </div>
+
+                    @if (ScheduleSeatCount > 1)
+                    {
+                        <div class="px-2.5 py-1.5 rounded-xl bg-primary/5 border border-primary/15 text-[11px] text-primary font-semibold flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-[15px]">group</span>
+                            <span>@ScheduleSeatCount confirmed seats on this departure • Combined PKR @ScheduleTotalAmount.ToString("N0")</span>
+                        </div>
+                    }
+                </div>
+
+                <!-- Paid Add-ons Block -->
+                <div class="space-y-2">
+                    <div class="flex items-center gap-1.5 text-xs font-bold text-primary">
+                        <span class="material-symbols-outlined text-[17px] text-secondary">add_task</span>
+                        <span>Included Paid Add-Ons</span>
+                    </div>
+                    @if (Booking.SelectedAddons != null && Booking.SelectedAddons.Any())
+                    {
+                        <div class="flex flex-wrap gap-1.5">
+                            @foreach (var addon in Booking.SelectedAddons)
+                            {
+                                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-900 text-xs font-semibold">
+                                    <span class="material-symbols-outlined text-[14px] text-emerald-700">check</span>
+                                    <span>@addon</span>
+                                </span>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="p-3 rounded-xl bg-surface-container text-xs text-on-surface-variant">
+                            Standard Package (No paid add-ons selected)
+                        </div>
+                    }
+                </div>
+
+                <!-- 1-Tap Cellular Call Organizer -->
+                <div class="space-y-2">
+                    @if (hasPhone)
+                    {
+                        <button type="button"
+                                @onclick="CallOrganizerAsync"
+                                class="w-full py-3.5 px-4 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-md active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                            <span class="material-symbols-outlined text-[19px]">call</span>
+                            <span>Call @(string.IsNullOrWhiteSpace(Booking.AgencyName) ? "Organizer" : Booking.AgencyName) (@Booking.AgencyPhone)</span>
+                        </button>
+                        <p class="text-[11px] text-on-surface-variant text-center">
+                            Uses cellular voice network — works even when mobile internet is unavailable.
+                        </p>
+                    }
+                    else
+                    {
+                        <div class="p-3 rounded-xl bg-surface-container border border-outline-variant/25 text-xs text-on-surface-variant flex items-start gap-2">
+                            <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">phone_disabled</span>
+                            <span>Organizer phone number not listed — check Expedition Group Chat for guide contact numbers.</span>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(_dialStatusMessage))
+                    {
+                        <div class="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-950 text-[11px] font-semibold flex items-center justify-between gap-2">
+                            <span>@_dialStatusMessage</span>
+                            @if (hasPhone)
+                            {
+                                <button type="button"
+                                        @onclick="CopyPhoneAsync"
+                                        class="px-2 py-0.5 rounded-md bg-white/70 text-primary font-bold shrink-0">
+                                    Copy #
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <!-- Quick Jump Row -->
+                <div class="grid grid-cols-2 gap-2.5 pt-1">
+                    <button type="button"
+                            @onclick="HandleOpenItineraryAsync"
+                            class="h-[44px] rounded-full bg-primary-container text-on-primary font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-transform">
+                        <span class="material-symbols-outlined text-[18px]">map</span>
+                        <span>View Itinerary</span>
+                    </button>
+                    <button type="button"
+                            @onclick="HandleOpenChatAsync"
+                            class="h-[44px] rounded-full bg-surface-container-high text-primary border border-outline-variant/40 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-transform">
+                        <span class="material-symbols-outlined text-[18px]">forum</span>
+                        <span>Group Chat</span>
+                    </button>
+                </div>
+
+                <!-- Offline Sync Timestamp Footer -->
+                <div class="pt-2 border-t border-outline-variant/20 text-center text-[11px] text-on-surface-variant flex items-center justify-center gap-1.5">
+                    <span class="material-symbols-outlined text-[14px] text-emerald-700">verified_user</span>
+                    <span>
+                        Saved on device · @(LastSyncedUtc.HasValue
+                            ? $"Synced {AppStateService.FormatRelativeSyncTime(LastSyncedUtc)}"
+                            : (Booking.LastSyncedAtUtc.HasValue ? $"Synced {AppStateService.FormatRelativeSyncTime(Booking.LastSyncedAtUtc)}" : "Offline ready"))
+                    </span>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsVisible { get; set; }
+    [Parameter] public EventCallback<bool> IsVisibleChanged { get; set; }
+    [Parameter] public BookingResponseModel? Booking { get; set; }
+    [Parameter] public int ScheduleSeatCount { get; set; } = 1;
+    [Parameter] public decimal ScheduleTotalAmount { get; set; }
+    [Parameter] public DateTime? LastSyncedUtc { get; set; }
+    [Parameter] public EventCallback<BookingResponseModel> OnOpenItinerary { get; set; }
+    [Parameter] public EventCallback<BookingResponseModel> OnOpenGroupChat { get; set; }
+
+    private bool _copiedCode;
+    private string? _dialStatusMessage;
+    private long? _lastBookingId;
+
+    protected override void OnParametersSet()
+    {
+        if (Booking != null && _lastBookingId != Booking.BookingId)
+        {
+            _lastBookingId = Booking.BookingId;
+            _copiedCode = false;
+            _dialStatusMessage = null;
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        _dialStatusMessage = null;
+        await IsVisibleChanged.InvokeAsync(false);
+    }
+
+    private async Task CopyTripCodeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Booking?.TripCode)) return;
+        try
+        {
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(Booking.TripCode);
+            _copiedCode = true;
+            StateHasChanged();
+            await Task.Delay(1800);
+            _copiedCode = false;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch { }
+    }
+
+    private async Task CopyPhoneAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Booking?.AgencyPhone)) return;
+        try
+        {
+            await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(Booking.AgencyPhone);
+            _dialStatusMessage = "Organizer phone number copied to clipboard.";
+        }
+        catch { }
+    }
+
+    private async Task CallOrganizerAsync()
+    {
+        _dialStatusMessage = null;
+        var raw = Booking?.AgencyPhone;
+        if (string.IsNullOrWhiteSpace(raw)) return;
+
+        var cleanPhone = new string(raw.Where(c => char.IsDigit(c) || c == '+').ToArray());
+        if (string.IsNullOrWhiteSpace(cleanPhone))
+        {
+            _dialStatusMessage = $"Invalid phone number format: {raw}";
+            return;
+        }
+
+        try
+        {
+            if (Microsoft.Maui.ApplicationModel.Communication.PhoneDialer.Default.IsSupported)
+            {
+                Microsoft.Maui.ApplicationModel.Communication.PhoneDialer.Default.Open(cleanPhone);
+                return;
+            }
+
+            var opened = await Microsoft.Maui.ApplicationModel.Launcher.Default.TryOpenAsync($"tel:{cleanPhone}");
+            if (!opened)
+            {
+                _dialStatusMessage = $"Dialer not supported on this device ({cleanPhone}).";
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"PhoneDialer failed: {ex.Message}");
+            _dialStatusMessage = $"Could not open phone dialer for {cleanPhone}.";
+        }
+    }
+
+    private async Task HandleOpenItineraryAsync()
+    {
+        if (Booking == null) return;
+        var target = Booking;
+        await CloseAsync();
+        await OnOpenItinerary.InvokeAsync(target);
+    }
+
+    private async Task HandleOpenChatAsync()
+    {
+        if (Booking == null) return;
+        var target = Booking;
+        await CloseAsync();
+        await OnOpenGroupChat.InvokeAsync(target);
+    }
+}

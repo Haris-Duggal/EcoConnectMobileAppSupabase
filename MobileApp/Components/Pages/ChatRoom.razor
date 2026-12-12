@@ -8,6 +8,8 @@
 @inject IChatService ChatService
 @inject IChatHubClient HubClient
 @inject IAuthService AuthService
+@inject MobileApp.Services.AppStateService AppState
+@inject MobileApp.Services.OutboxSyncCoordinator OutboxCoordinator
 @inject IJSRuntime JSRuntime
 
 <PageTitle>EcoConnect - @(conversation?.GroupName ?? "Trip Chat")</PageTitle>
@@ -59,6 +61,12 @@
             {
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600">
                     Ended
+                </span>
+            }
+            else if (!AppState.IsOnline)
+            {
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-800 flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-amber-600"></span> Offline · Cached
                 </span>
             }
             else
@@ -176,6 +184,13 @@
         }
         else
         {
+            @if (!AppState.IsOnline)
+            {
+                <div class="mb-2 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-900 flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-[14px] text-amber-700 shrink-0">schedule_send</span>
+                    <span>Offline Mode · Messages queue on device and auto-send when signal returns.</span>
+                </div>
+            }
             <div class="flex items-center gap-2">
                 <div class="flex-1 relative flex items-center">
                     <input type="text" 
@@ -307,6 +322,64 @@
         currentUserId = user.GoogleUserId;
         currentUserName = user.FullName ?? "Trekker";
         currentUserAvatar = null;
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
+        AppState.OnOutboxStateChanged += HandleOutboxStateChanged;
+    }
+
+    private void HandleOutboxStateChanged()
+    {
+        if (ConversationId <= 0 || string.IsNullOrEmpty(currentUserId) || AppState.IsSyncingOutbox)
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                messages = await ChatService.GetLocalMessagesAsync(ConversationId, currentUserId);
+                StateHasChanged();
+            }
+            catch { }
+        });
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        if (AppState.IsOnline && ConversationId > 0 && conversation?.Status != "Archived")
+        {
+            _ = InvokeAsync(async () =>
+            {
+                try
+                {
+                    messages = await ChatService.GetLocalMessagesAsync(ConversationId, currentUserId);
+                    await ConnectRealtimeHubAsync();
+                    _shouldScrollToBottom = true;
+                }
+                catch { }
+                StateHasChanged();
+            });
+            return;
+        }
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ConnectRealtimeHubAsync()
+    {
+        if (!AppState.IsOnline || conversation?.Status == "Archived" || ConversationId <= 0)
+            return;
+
+        try
+        {
+            HubClient.OnMessageReceived -= OnHubMessageReceived;
+            HubClient.OnUserTyping -= OnHubUserTyping;
+            HubClient.OnMessageReceived += OnHubMessageReceived;
+            HubClient.OnUserTyping += OnHubUserTyping;
+
+            await HubClient.JoinTripGroupAsync(ConversationId);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"SignalR join skipped/failed for {ConversationId}: {ex.Message}");
+        }
     }
 
     protected override async Task OnParametersSetAsync()
@@ -321,11 +394,11 @@
 
         try
         {
-            // Load user conversations to find this trip metadata
+            // Load user conversations to find this trip metadata (SQLite fallback when offline)
             var trips = await ChatService.GetMyTripConversationsAsync(currentUserId);
             conversation = trips.FirstOrDefault(t => t.ConversationId == ConversationId);
 
-            // Load members
+            // Load members (SQLite fallback when offline)
             members = await ChatService.GetTripMembersAsync(ConversationId);
             var myMember = members.FirstOrDefault(m => m.GoogleUserId == currentUserId);
             if (myMember != null && !string.IsNullOrEmpty(myMember.ProfileImageUrl))
@@ -342,15 +415,8 @@
             {
                 // Active chat: load local + synced Supabase messages
                 messages = await ChatService.GetLocalMessagesAsync(ConversationId, currentUserId);
-
-                // Setup SignalR connection and handlers (guard against duplicate subscriptions)
-                HubClient.OnMessageReceived -= OnHubMessageReceived;
-                HubClient.OnUserTyping -= OnHubUserTyping;
-                HubClient.OnMessageReceived += OnHubMessageReceived;
-                HubClient.OnUserTyping += OnHubUserTyping;
-
-                await HubClient.JoinTripGroupAsync(ConversationId);
             }
+
             _shouldScrollToBottom = true;
         }
         catch (Exception ex)
@@ -359,7 +425,13 @@
         }
         finally
         {
+            // Unblock cached UI immediately before attempting live WebSocket connection
             isLoading = false;
+        }
+
+        if (AppState.IsOnline && conversation?.Status != "Archived")
+        {
+            _ = ConnectRealtimeHubAsync();
         }
     }
 
@@ -481,10 +553,16 @@
             IsMe = true
         };
 
-        // 1. Save to local SQLite
+        // 1. Save to local SQLite (queues as SyncStatus = 'Pending' if offline or HTTP fails)
         await ChatService.SaveLocalMessageAsync(msg);
         messages.Add(msg);
         _shouldScrollToBottom = true;
+        _ = OutboxCoordinator.RefreshCountsAsync();
+
+        if (!AppState.IsOnline || msg.IsPendingSync)
+        {
+            return;
+        }
 
         // 2. Broadcast via SignalR to group
         var broadcast = new TripMessageBroadcastDto
@@ -592,6 +670,8 @@
 
     public async ValueTask DisposeAsync()
     {
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
+        AppState.OnOutboxStateChanged -= HandleOutboxStateChanged;
         HubClient.OnMessageReceived -= OnHubMessageReceived;
         HubClient.OnUserTyping -= OnHubUserTyping;
         typingCts?.Cancel();

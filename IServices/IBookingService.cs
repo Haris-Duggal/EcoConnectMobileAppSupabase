@@ -14,5 +14,11 @@ namespace IServices
         Task<bool> CancelMyBookingAsync(long bookingId, string googleUserId);
         Task<System.Collections.Generic.List<TripWallMediaModel>> GetTripWallMediaAsync(System.Collections.Generic.IEnumerable<int> scheduleIds);
         Task<TripWallMediaModel?> UploadTripWallMediaAsync(int scheduleId, string googleUserId, System.IO.Stream fileStream, string fileName, string contentType, string? caption = null);
+        Task<OfflinePhotoQueueItemModel?> EnqueueOfflineTripWallPhotoAsync(int scheduleId, string googleUserId, string? tripTitle, System.IO.Stream fileStream, string fileName, string contentType, string? caption = null);
+        Task<System.Collections.Generic.List<OfflinePhotoQueueItemModel>> GetQueuedTripWallPhotosAsync(string googleUserId, bool includePreview = true);
+        Task RemoveQueuedTripWallPhotoAsync(long queueId);
+        Task<int> FlushOfflinePhotoQueueAsync();
+        Task<bool> SetPassengerCheckInAsync(long bookingId, bool isCheckedIn);
+        Task<int> FlushPendingCheckInsAsync();
     }
 }

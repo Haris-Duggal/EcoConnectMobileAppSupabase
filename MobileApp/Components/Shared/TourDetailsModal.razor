@@ -7,6 +7,7 @@
 @inject NavigationManager Navigation
 @inject IAuthService AuthService
 @inject MobileApp.Services.AppStateService AppState
+@implements IDisposable
 
 @if (IsVisible && Details != null)
 {
@@ -482,8 +483,13 @@
                             <span class="font-headline-md text-headline-md text-primary font-bold">PKR @CalculateTotal().ToString("N0")</span>
                         </div>
                     </div>
-                    <button type="button" @onclick="OpenBookingReview" disabled="@(IsBooking || Details.AvailableSeats <= 0)" class="flex-1 bg-primary-container hover:bg-primary text-on-primary font-label-lg text-label-lg py-3.5 px-5 rounded-full shadow-md active:scale-95 transition-all duration-150 flex items-center justify-center gap-2 disabled:opacity-50">
-                        @if (IsBooking)
+                    <button type="button" @onclick="OpenBookingReview" disabled="@(!AppState.IsOnline || IsBooking || Details.AvailableSeats <= 0)" class="flex-1 bg-primary-container hover:bg-primary text-on-primary font-label-lg text-label-lg py-3.5 px-5 rounded-full shadow-md active:scale-95 transition-all duration-150 flex items-center justify-center gap-2 disabled:opacity-50">
+                        @if (!AppState.IsOnline)
+                        {
+                            <span class="material-symbols-outlined text-[18px]">cloud_off</span>
+                            <span>Offline — Reconnect to Book</span>
+                        }
+                        else if (IsBooking)
                         {
                             <span class="material-symbols-outlined animate-spin text-[18px]">refresh</span>
                             <span>Submitting...</span>
@@ -638,6 +644,16 @@
         !string.IsNullOrWhiteSpace(EnteredTripCode) &&
         Details != null &&
         Details.AutoApproveWithCode;
+
+    protected override void OnInitialized()
+    {
+        AppState.OnConnectivityChanged += HandleConnectivityChanged;
+    }
+
+    private void HandleConnectivityChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
 
     protected override void OnParametersSet()
     {
@@ -809,6 +825,12 @@
         if (Details == null || ReadOnly) return;
         BookingErrorMessage = null;
 
+        if (!AppState.IsOnline)
+        {
+            BookingErrorMessage = "New bookings require an internet connection to verify live seat availability.";
+            return;
+        }
+
         if (Details.AvailableSeats <= 0)
         {
             BookingErrorMessage = "Sorry, this tour schedule is completely booked.";
@@ -939,5 +961,10 @@
         if (string.IsNullOrWhiteSpace(url)) return "https://via.placeholder.com/800";
         if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return url;
         return $"{Http.BaseAddress?.ToString().TrimEnd('/')}/{url.TrimStart('/')}";
+    }
+
+    public void Dispose()
+    {
+        AppState.OnConnectivityChanged -= HandleConnectivityChanged;
     }
 }

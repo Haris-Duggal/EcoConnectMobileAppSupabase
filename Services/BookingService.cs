@@ -5,10 +5,12 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using IServices;
 using Models;
 using Models.Booking;
+using Services.Serialization;
 
 namespace Services
 {
@@ -17,21 +19,30 @@ namespace Services
         private readonly HttpClient _http;
         private readonly IAuthService _authService;
         private readonly IR2StorageService? _r2Storage;
+        private readonly LocalOfflineDbService? _offlineDb;
+        private readonly IConnectivityService? _connectivity;
 
         private static readonly JsonSerializerOptions _jsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
         };
 
-        public BookingService(HttpClient http, IAuthService authService, IR2StorageService? r2Storage = null)
+        public BookingService(
+            HttpClient http,
+            IAuthService authService,
+            IR2StorageService? r2Storage = null,
+            LocalOfflineDbService? offlineDb = null,
+            IConnectivityService? connectivity = null)
         {
             _http = http;
             _authService = authService;
             _r2Storage = r2Storage;
+            _offlineDb = offlineDb;
+            _connectivity = connectivity;
         }
 
         private const string BookingSelectQuery =
-            "*,bookingaddons(price,packageaddons(addons(addonname))),googleusers(fullname,emailaddress,tourists(phonenumber)),packageschedules(scheduleid,packageid,agencyid,startdate,starttime,completedat,agencies(agencyname),packages(title,days,nights,packageimages(imageurl,isthumbnail)))";
+            "*,bookingaddons(price,packageaddons(addons(addonname))),googleusers(fullname,emailaddress,tourists(phonenumber)),packageschedules(scheduleid,packageid,agencyid,startdate,starttime,completedat,tripcode,agencies(agencyname,phonenumber,logourl,isverified),packages(title,days,nights,packageimages(imageurl,isthumbnail)))";
 
         public async Task<bool> CreateBookingAsync(BookingRequestModel request)
         {
@@ -122,34 +133,78 @@ namespace Services
             if (string.IsNullOrWhiteSpace(googleUserId))
                 return new List<BookingResponseModel>();
 
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetUserBookingsAsync(googleUserId)
+                    : new List<BookingResponseModel>();
+            }
+
             try
             {
                 var url = $"bookings?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select={BookingSelectQuery}&order=createdat.desc";
-                var rows = await _http.GetFromJsonAsync<List<BookingJoinedRow>>(url, _jsonOptions) ?? new List<BookingJoinedRow>();
-                return rows.Select(MapBookingRow).ToList();
+                var response = await _http.GetAsync(url);
+                response.EnsureSuccessStatusCode();
+
+                var rows = await response.Content.ReadFromJsonAsync<List<BookingJoinedRow>>(_jsonOptions) ?? new List<BookingJoinedRow>();
+                var mapped = rows.Select(MapBookingRow).ToList();
+
+                if (_offlineDb != null)
+                {
+                    await _offlineDb.SaveUserBookingsAsync(googleUserId, mapped);
+                }
+
+                return mapped;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching user bookings: {ex.Message}");
+                if (_offlineDb != null)
+                {
+                    return await _offlineDb.GetUserBookingsAsync(googleUserId);
+                }
                 return new List<BookingResponseModel>();
             }
         }
 
         public async Task<List<BookingResponseModel>> GetAgencyScheduleBookingsAsync(string agencyId, int scheduleId)
         {
+            if (scheduleId <= 0)
+                return new List<BookingResponseModel>();
+
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetAgencyScheduleRosterAsync(agencyId, scheduleId)
+                    : new List<BookingResponseModel>();
+            }
+
             try
             {
                 var url = $"bookings?scheduleid=eq.{scheduleId}&select={BookingSelectQuery}&order=createdat.desc";
-                var rows = await _http.GetFromJsonAsync<List<BookingJoinedRow>>(url, _jsonOptions) ?? new List<BookingJoinedRow>();
+                var response = await _http.GetAsync(url);
+                response.EnsureSuccessStatusCode();
 
-                return rows
+                var rows = await response.Content.ReadFromJsonAsync<List<BookingJoinedRow>>(_jsonOptions) ?? new List<BookingJoinedRow>();
+                var mapped = rows
                     .Where(r => r.PackageSchedules == null || string.IsNullOrEmpty(agencyId) || string.Equals(r.PackageSchedules.AgencyId, agencyId, StringComparison.OrdinalIgnoreCase))
                     .Select(MapBookingRow)
                     .ToList();
+
+                if (_offlineDb != null)
+                {
+                    mapped = await _offlineDb.SaveAgencyScheduleRosterAsync(agencyId, scheduleId, mapped);
+                }
+
+                return mapped;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching agency schedule bookings: {ex.Message}");
+                if (_offlineDb != null)
+                {
+                    return await _offlineDb.GetAgencyScheduleRosterAsync(agencyId, scheduleId);
+                }
                 return new List<BookingResponseModel>();
             }
         }
@@ -321,20 +376,37 @@ namespace Services
 
         public async Task<List<TripWallMediaModel>> GetTripWallMediaAsync(IEnumerable<int> scheduleIds)
         {
-            var ids = scheduleIds?.Distinct().ToList() ?? new List<int>();
+            var ids = scheduleIds?.Where(id => id > 0).Distinct().ToList() ?? new List<int>();
             if (ids.Count == 0)
                 return new List<TripWallMediaModel>();
+
+            if (_connectivity != null && !_connectivity.IsOnline)
+            {
+                return _offlineDb != null
+                    ? await _offlineDb.GetTripWallMediaAsync(ids)
+                    : new List<TripWallMediaModel>();
+            }
 
             try
             {
                 var csv = string.Join(",", ids);
-                return await _http.GetFromJsonAsync<List<TripWallMediaModel>>(
-                    $"tripwallmedia?scheduleid=in.({csv})&order=createdat.desc",
-                    _jsonOptions) ?? new List<TripWallMediaModel>();
+                var response = await _http.GetAsync($"tripwallmedia?scheduleid=in.({csv})&order=createdat.desc");
+                response.EnsureSuccessStatusCode();
+
+                var media = await response.Content.ReadFromJsonAsync<List<TripWallMediaModel>>(_jsonOptions) ?? new List<TripWallMediaModel>();
+                if (_offlineDb != null)
+                {
+                    await _offlineDb.SaveTripWallMediaAsync(ids, media);
+                }
+                return media;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error fetching trip wall media: {ex.Message}");
+                if (_offlineDb != null)
+                {
+                    return await _offlineDb.GetTripWallMediaAsync(ids);
+                }
                 return new List<TripWallMediaModel>();
             }
         }
@@ -370,7 +442,12 @@ namespace Services
                 if (res.IsSuccessStatusCode)
                 {
                     var inserted = await res.Content.ReadFromJsonAsync<List<TripWallMediaModel>>(_jsonOptions);
-                    return inserted?.FirstOrDefault();
+                    var created = inserted?.FirstOrDefault();
+                    if (created != null && _offlineDb != null)
+                    {
+                        await _offlineDb.UpsertSingleTripWallMediaAsync(created);
+                    }
+                    return created;
                 }
             }
             catch (Exception ex)
@@ -378,6 +455,218 @@ namespace Services
                 Console.WriteLine($"Error uploading trip wall memory: {ex.Message}");
             }
             return null;
+        }
+
+        public async Task<OfflinePhotoQueueItemModel?> EnqueueOfflineTripWallPhotoAsync(
+            int scheduleId,
+            string googleUserId,
+            string? tripTitle,
+            Stream fileStream,
+            string fileName,
+            string contentType,
+            string? caption = null)
+        {
+            if (_offlineDb == null || scheduleId <= 0 || string.IsNullOrWhiteSpace(googleUserId) || fileStream == null)
+                return null;
+
+            try
+            {
+                var queueFolder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "offline_tripwall_queue");
+                Directory.CreateDirectory(queueFolder);
+
+                var safeFileName = SanitizeFileName(string.IsNullOrWhiteSpace(fileName) ? "memory.jpg" : fileName);
+                var destPath = Path.Combine(queueFolder, $"{Guid.NewGuid():N}_{safeFileName}");
+
+                if (fileStream.CanSeek)
+                    fileStream.Position = 0;
+
+                using (var dest = File.Create(destPath))
+                {
+                    await fileStream.CopyToAsync(dest);
+                }
+
+                var resolvedType = string.IsNullOrWhiteSpace(contentType) ? "image/jpeg" : contentType;
+                var item = new OfflinePhotoQueueItemModel
+                {
+                    UserId = googleUserId,
+                    ScheduleId = scheduleId,
+                    TripTitle = tripTitle,
+                    LocalFilePath = destPath,
+                    FileName = safeFileName,
+                    ContentType = resolvedType,
+                    Caption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim(),
+                    CreatedAtUtc = DateTime.UtcNow,
+                    SyncStatus = "Pending"
+                };
+
+                await _offlineDb.EnqueueOfflinePhotoAsync(item);
+
+                try
+                {
+                    var info = new FileInfo(destPath);
+                    if (info.Length > 0 && info.Length <= 8 * 1024 * 1024)
+                    {
+                        var bytes = await File.ReadAllBytesAsync(destPath);
+                        item.PreviewDataUri = $"data:{resolvedType};base64,{Convert.ToBase64String(bytes)}";
+                    }
+                }
+                catch { }
+
+                return item;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error staging offline Trip Wall photo: {ex.Message}");
+                return null;
+            }
+        }
+
+        public async Task<List<OfflinePhotoQueueItemModel>> GetQueuedTripWallPhotosAsync(string googleUserId, bool includePreview = true)
+        {
+            if (_offlineDb == null || string.IsNullOrWhiteSpace(googleUserId))
+                return new List<OfflinePhotoQueueItemModel>();
+
+            return await _offlineDb.GetOfflinePhotoQueueAsync(googleUserId, includePreviewDataUri: includePreview, oldestFirst: false);
+        }
+
+        public async Task RemoveQueuedTripWallPhotoAsync(long queueId)
+        {
+            if (_offlineDb == null || queueId <= 0)
+                return;
+
+            await _offlineDb.DeleteOfflinePhotoQueueItemAsync(queueId, deleteLocalFile: true);
+        }
+
+        public async Task<int> FlushOfflinePhotoQueueAsync()
+        {
+            if (_offlineDb == null || (_connectivity != null && !_connectivity.IsOnline))
+                return 0;
+
+            var queued = await _offlineDb.GetOfflinePhotoQueueAsync(userId: null, includePreviewDataUri: false, oldestFirst: true);
+            if (queued.Count == 0)
+                return 0;
+
+            int flushed = 0;
+            foreach (var item in queued)
+            {
+                if (_connectivity != null && !_connectivity.IsOnline)
+                    break;
+
+                if (string.IsNullOrWhiteSpace(item.LocalFilePath) || !File.Exists(item.LocalFilePath))
+                {
+                    await _offlineDb.DeleteOfflinePhotoQueueItemAsync(item.QueueId, deleteLocalFile: false);
+                    continue;
+                }
+
+                try
+                {
+                    using var fs = File.OpenRead(item.LocalFilePath);
+                    var uploaded = await UploadTripWallMediaAsync(
+                        item.ScheduleId,
+                        item.UserId,
+                        fs,
+                        item.FileName,
+                        item.ContentType,
+                        item.Caption);
+
+                    if (uploaded != null)
+                    {
+                        await _offlineDb.DeleteOfflinePhotoQueueItemAsync(item.QueueId, deleteLocalFile: true);
+                        flushed++;
+                    }
+                    else
+                    {
+                        await _offlineDb.UpdateOfflinePhotoErrorAsync(item.QueueId, "Upload deferred until stable connection");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    await _offlineDb.UpdateOfflinePhotoErrorAsync(item.QueueId, ex.Message);
+                }
+            }
+
+            return flushed;
+        }
+
+        public async Task<bool> SetPassengerCheckInAsync(long bookingId, bool isCheckedIn)
+        {
+            if (bookingId <= 0) return false;
+
+            var nowUtc = isCheckedIn ? DateTime.UtcNow : (DateTime?)null;
+
+            if (_offlineDb != null)
+            {
+                await _offlineDb.UpdatePassengerCheckInLocalAsync(bookingId, isCheckedIn, nowUtc, pendingSync: true);
+            }
+
+            if (_connectivity == null || _connectivity.IsOnline)
+            {
+                try
+                {
+                    var req = new HttpRequestMessage(HttpMethod.Patch, $"bookings?bookingid=eq.{bookingId}")
+                    {
+                        Content = JsonContent.Create(new { ischeckedin = isCheckedIn, checkedinat = nowUtc })
+                    };
+                    var res = await _http.SendAsync(req);
+                    if (res.IsSuccessStatusCode && _offlineDb != null)
+                    {
+                        await _offlineDb.MarkPassengerCheckInSyncedAsync(bookingId);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Passenger check-in saved offline for booking {bookingId}: {ex.Message}");
+                }
+            }
+
+            return true;
+        }
+
+        public async Task<int> FlushPendingCheckInsAsync()
+        {
+            if (_offlineDb == null || (_connectivity != null && !_connectivity.IsOnline))
+                return 0;
+
+            var pending = await _offlineDb.GetPendingCheckInUpdatesAsync();
+            if (pending.Count == 0)
+                return 0;
+
+            int flushed = 0;
+            foreach (var item in pending)
+            {
+                if (_connectivity != null && !_connectivity.IsOnline)
+                    break;
+
+                try
+                {
+                    var req = new HttpRequestMessage(HttpMethod.Patch, $"bookings?bookingid=eq.{item.BookingId}")
+                    {
+                        Content = JsonContent.Create(new { ischeckedin = item.IsCheckedIn, checkedinat = item.CheckedInAtUtc })
+                    };
+                    var res = await _http.SendAsync(req);
+                    if (res.IsSuccessStatusCode)
+                    {
+                        await _offlineDb.MarkPassengerCheckInSyncedAsync(item.BookingId);
+                        flushed++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Deferred check-in sync for booking {item.BookingId}: {ex.Message}");
+                    break;
+                }
+            }
+
+            return flushed;
+        }
+
+        private static string SanitizeFileName(string name)
+        {
+            var invalid = Path.GetInvalidFileNameChars();
+            var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+            return string.IsNullOrWhiteSpace(cleaned) ? "memory.jpg" : cleaned;
         }
 
         private static BookingResponseModel MapBookingRow(BookingJoinedRow r)
@@ -422,7 +711,13 @@ namespace Services
                 Days = pkg?.Days,
                 Nights = pkg?.Nights,
                 AgencyName = sched?.Agencies?.AgencyName,
+                TripCode = sched?.TripCode,
+                AgencyPhone = sched?.Agencies?.PhoneNumber,
+                AgencyLogoUrl = sched?.Agencies?.LogoUrl,
+                IsAgencyVerified = sched?.Agencies?.IsVerified ?? false,
                 SelectedAddons = selectedAddons,
+                IsCheckedIn = r.IsCheckedIn,
+                CheckedInAtUtc = r.CheckedInAt,
                 FullName = r.GoogleUsers?.FullName,
                 EmailAddress = r.GoogleUsers?.EmailAddress,
                 PhoneNumber = phone
@@ -438,6 +733,8 @@ namespace Services
             public string? Status { get; set; }
             public string? PaymentStatus { get; set; }
             public DateTime CreatedAt { get; set; }
+            public bool IsCheckedIn { get; set; }
+            public DateTime? CheckedInAt { get; set; }
             public List<BookingAddonRowDto>? BookingAddons { get; set; }
             public BookingUserDto? GoogleUsers { get; set; }
             public BookingScheduleDto? PackageSchedules { get; set; }
@@ -463,6 +760,8 @@ namespace Services
         {
             public string? FullName { get; set; }
             public string? EmailAddress { get; set; }
+
+            [JsonConverter(typeof(SingleOrListJsonConverter<BookingTouristPhoneDto>))]
             public List<BookingTouristPhoneDto>? Tourists { get; set; }
         }
 
@@ -479,6 +778,7 @@ namespace Services
             public DateTime StartDate { get; set; }
             public TimeSpan? StartTime { get; set; }
             public DateTime? CompletedAt { get; set; }
+            public string? TripCode { get; set; }
             public BookingPackageDto? Packages { get; set; }
             public BookingAgencyDto? Agencies { get; set; }
         }
@@ -487,6 +787,9 @@ namespace Services
         {
             public string? GoogleUserId { get; set; }
             public string? AgencyName { get; set; }
+            public string? PhoneNumber { get; set; }
+            public string? LogoUrl { get; set; }
+            public bool IsVerified { get; set; }
         }
 
         private class BookingPackageDto
