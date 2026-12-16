@@ -6,26 +6,43 @@
 @inject ITouristService TouristService
 @inject MobileApp.Services.AppStateService AppState
 @inject NavigationManager Navigation
+@implements IDisposable
 
 <PageTitle>EcoConnect - Setup Profile</PageTitle>
 
 <div class="min-h-screen bg-surface flex flex-col pt-14 pb-10 px-screen-edge-mobile custom-scrollbar overflow-y-auto">
     <!-- Header -->
     <div class="mb-8">
-        <div class="flex items-center justify-between mb-2">
-            <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-primary text-3xl">travel_explore</span>
-                <h1 class="text-headline-sm font-headline-sm font-bold text-primary">@(_isEditing ? "Edit Profile" : "Complete Profile")</h1>
+        <div class="flex items-center justify-between mb-2 gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-primary text-3xl shrink-0">travel_explore</span>
+                <h1 class="text-headline-sm font-headline-sm font-bold text-primary truncate">@(_isEditing ? "Edit Profile" : "Complete Profile")</h1>
             </div>
             @if (_isEditing)
             {
-                <button type="button" @onclick='() => Navigation.NavigateTo("/profile")' class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1">
+                <button type="button" @onclick='() => Navigation.NavigateTo("/profile")' class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1 shrink-0">
                     <span class="material-symbols-outlined text-sm">close</span>
                     <span>Cancel</span>
                 </button>
             }
+            else if (AuthService.CurrentUser?.HasAgency == true)
+            {
+                <button type="button" @onclick="ReturnToAgencyMode" class="px-3 py-1.5 rounded-full bg-surface-container text-primary text-xs font-semibold flex items-center gap-1 shrink-0">
+                    <span class="material-symbols-outlined text-sm">storefront</span>
+                    <span>Back to Agency</span>
+                </button>
+            }
+            else
+            {
+                <button type="button" @onclick="LogoutAndSwitchAccount" class="px-3 py-1.5 rounded-full bg-surface-container text-error text-xs font-semibold flex items-center gap-1 shrink-0">
+                    <span class="material-symbols-outlined text-sm">logout</span>
+                    <span>Log Out</span>
+                </button>
+            }
         </div>
-        <p class="text-body-sm text-on-surface-variant">Step 1 of 3: Let's get your basic information setup.</p>
+        <p class="text-body-sm text-on-surface-variant">
+            @(_isEditing ? "Update your tourist profile details." : "Step 1 of 3: Create your tourist profile to access Tourist Mode.")
+        </p>
         
         <!-- Progress Bar -->
         <div class="w-full bg-surface-container h-1.5 rounded-full mt-4 overflow-hidden">
@@ -39,8 +56,62 @@
 
         <div class="flex flex-col gap-1">
             <label class="text-label-sm font-label-sm text-primary font-medium">Full Name *</label>
-            <InputText @bind-Value="_model.FullName" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="Your full name" />
+            <InputText @bind-Value="_model.FullName" class="w-full px-4 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all" placeholder="Enter your full name" />
             <ValidationMessage For="@(() => _model.FullName)" class="text-error text-xs" />
+        </div>
+
+        <div class="flex flex-col gap-1">
+            <div class="flex items-center justify-between gap-2">
+                <label class="text-label-sm font-label-sm text-primary font-medium">Username *</label>
+                @if (_isEditing && _existingProfile != null && !_existingProfile.CanChangeUsername)
+                {
+                    <span class="text-[11px] font-semibold text-amber-800 bg-amber-500/15 px-2 py-0.5 rounded-full">
+                        Locked (@_existingProfile.DaysUntilUsernameChange d left)
+                    </span>
+                }
+            </div>
+            <div class="relative flex items-center">
+                <span class="absolute left-4 text-primary font-bold text-body-md select-none pointer-events-none">@@</span>
+                <input type="text"
+                       value="@_model.Username"
+                       @oninput="OnUsernameInput"
+                       maxlength="30"
+                       autocomplete="off"
+                       autocapitalize="none"
+                       spellcheck="false"
+                       disabled="@IsUsernameLocked"
+                       class="w-full pl-9 pr-10 py-3 rounded-xl bg-surface-container border border-outline-variant/30 text-body-md font-mono focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all disabled:opacity-65 disabled:cursor-not-allowed"
+                       placeholder="your_username" />
+                @if (_isCheckingUsername)
+                {
+                    <span class="material-symbols-outlined animate-spin text-primary text-[18px] absolute right-3">refresh</span>
+                }
+                else if (_usernameAvailability != null && !IsUsernameLocked && !UsernameMatchesExisting)
+                {
+                    <span class="material-symbols-outlined text-[18px] absolute right-3 @(_usernameAvailability.IsValid && _usernameAvailability.IsAvailable ? "text-emerald-700" : "text-error")">
+                        @(_usernameAvailability.IsValid && _usernameAvailability.IsAvailable ? "check_circle" : "cancel")
+                    </span>
+                }
+            </div>
+            <ValidationMessage For="@(() => _model.Username)" class="text-error text-xs" />
+            @if (IsUsernameLocked && _existingProfile?.NextUsernameChangeAtUtc != null)
+            {
+                <p class="text-[11px] text-amber-800">
+                    Usernames can only be changed once every 90 days. Next change available on @_existingProfile.NextUsernameChangeAtUtc.Value.ToLocalTime().ToString("MMM dd, yyyy").
+                </p>
+            }
+            else if (_usernameAvailability != null && !UsernameMatchesExisting && !string.IsNullOrWhiteSpace(_usernameAvailability.Message))
+            {
+                <p class="text-[11px] font-medium @(_usernameAvailability.IsValid && _usernameAvailability.IsAvailable ? "text-emerald-700" : "text-error")">
+                    @_usernameAvailability.Message
+                </p>
+            }
+            else
+            {
+                <p class="text-[11px] text-on-surface-variant">
+                    Unique handle (3–30 chars: lowercase letters, numbers, periods, underscores). Can be changed once every 90 days.
+                </p>
+            }
         </div>
 
         <div class="flex flex-col gap-1">
@@ -121,6 +192,7 @@
 
 @code {
     private TouristRequestModel _model = new() { CityId = 1 };
+    private TouristProfileModel? _existingProfile;
     private List<CityLookupModel> _cities = new()
     {
         new() { CityId = 1, CityName = "Islamabad" },
@@ -143,7 +215,16 @@
     private bool _isLoading;
     private bool _isEditing;
     private bool _returnToProfileAfterSave;
+    private bool _isCheckingUsername;
+    private UsernameAvailabilityModel? _usernameAvailability;
+    private CancellationTokenSource? _usernameCheckCts;
     private string? _errorMessage;
+
+    private bool IsUsernameLocked => _isEditing && _existingProfile != null && !_existingProfile.CanChangeUsername;
+    private bool UsernameMatchesExisting =>
+        _isEditing &&
+        _existingProfile != null &&
+        string.Equals(_model.Username, _existingProfile.Username, StringComparison.OrdinalIgnoreCase);
 
     protected override async Task OnInitializedAsync()
     {
@@ -168,9 +249,11 @@
                 if (existing != null)
                 {
                     _isEditing = true;
+                    _existingProfile = existing;
                     _model = new TouristRequestModel
                     {
-                        FullName = !string.IsNullOrWhiteSpace(existing.FullName) ? existing.FullName : user.FullName,
+                        FullName = existing.FullName,
+                        Username = existing.Username,
                         PhoneNumber = existing.PhoneNumber,
                         CNIC = existing.CNIC,
                         CityId = existing.CityId > 0 ? existing.CityId : 1,
@@ -182,7 +265,9 @@
                 }
                 else
                 {
-                    _model.FullName = user.FullName;
+                    // Strictly never pre-fill Google's display name or invent a username
+                    _model.FullName = string.Empty;
+                    _model.Username = string.Empty;
                 }
             }
         }
@@ -192,6 +277,70 @@
         }
     }
 
+    private void OnUsernameInput(ChangeEventArgs e)
+    {
+        if (IsUsernameLocked) return;
+
+        var raw = e.Value?.ToString() ?? string.Empty;
+        var cleaned = new string(raw.Trim().TrimStart('@').ToLowerInvariant().Where(c => !char.IsWhiteSpace(c)).ToArray());
+        _model.Username = cleaned;
+        _usernameAvailability = null;
+        _errorMessage = null;
+
+        _usernameCheckCts?.Cancel();
+        _usernameCheckCts?.Dispose();
+
+        if (string.IsNullOrWhiteSpace(cleaned) || UsernameMatchesExisting)
+        {
+            _isCheckingUsername = false;
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _usernameCheckCts = cts;
+        _ = DebouncedCheckUsernameAsync(cleaned, cts.Token);
+    }
+
+    private async Task DebouncedCheckUsernameAsync(string candidate, CancellationToken token)
+    {
+        try
+        {
+            _isCheckingUsername = true;
+            await InvokeAsync(StateHasChanged);
+            await Task.Delay(350, token);
+            if (token.IsCancellationRequested) return;
+
+            var result = await TouristService.CheckUsernameAvailabilityAsync(candidate, _existingProfile?.TouristId);
+            if (!token.IsCancellationRequested && string.Equals(_model.Username, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                _usernameAvailability = result;
+            }
+        }
+        catch (TaskCanceledException) { }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                _isCheckingUsername = false;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    private void ReturnToAgencyMode()
+    {
+        AppState.SwitchToAgencyMode();
+        Navigation.NavigateTo("/agency/profile", replace: true);
+    }
+
+    private void LogoutAndSwitchAccount()
+    {
+        AppState.ClearAllCaches();
+        AppState.ResetModeOnLogout();
+        AuthService.Logout();
+        Navigation.NavigateTo("/", replace: true);
+    }
+
     private async Task HandleSubmit()
     {
         try
@@ -199,21 +348,48 @@
             _isLoading = true;
             _errorMessage = null;
 
+            _model.FullName = (_model.FullName ?? string.Empty).Trim();
+            _model.Username = (_model.Username ?? string.Empty).Trim().TrimStart('@').ToLowerInvariant();
+
+            if (IsUsernameLocked && _existingProfile != null)
+            {
+                _model.Username = _existingProfile.Username;
+            }
+
+            if (string.IsNullOrWhiteSpace(_model.FullName) || _model.FullName.Length < 2)
+            {
+                _errorMessage = "Please enter your full name (at least 2 characters).";
+                return;
+            }
+
+            if (!UsernameMatchesExisting)
+            {
+                var availability = await TouristService.CheckUsernameAvailabilityAsync(_model.Username, _existingProfile?.TouristId);
+                _usernameAvailability = availability;
+                if (!availability.IsValid || !availability.IsAvailable)
+                {
+                    _errorMessage = string.IsNullOrWhiteSpace(availability.Message)
+                        ? "Please choose a valid, available username."
+                        : availability.Message;
+                    return;
+                }
+            }
+
             var user = AuthService.CurrentUser;
             if (user != null)
             {
                 var profile = await TouristService.CreateProfileAsync(user.GoogleUserId, _model);
                 if (profile != null)
                 {
-                    if (!string.IsNullOrWhiteSpace(profile.FullName))
-                        user.FullName = profile.FullName;
+                    await AuthService.UpdateTouristSessionAsync(profile);
                     AppState.CachedTouristProfile = profile;
                     AppState.CachedProfileUserId = user.GoogleUserId;
-                    AppState.SetTouristInfo(profile.ProfileImageUrl, profile.FullName ?? user.FullName);
+                    AppState.SetTouristInfo(profile.ProfileImageUrl, profile.FullName);
+                    AppState.SwitchToTouristMode();
 
                     if (_returnToProfileAfterSave)
                     {
-                        Navigation.NavigateTo("/profile");
+                        Navigation.NavigateTo("/profile", replace: true);
                     }
                     else
                     {
@@ -234,5 +410,11 @@
         {
             _isLoading = false;
         }
+    }
+
+    public void Dispose()
+    {
+        _usernameCheckCts?.Cancel();
+        _usernameCheckCts?.Dispose();
     }
 }

@@ -82,9 +82,13 @@ else
                 <!-- Name & Bio Snippet -->
                 <div class="space-y-1">
                     <div class="flex items-center gap-1.5">
-                        <h1 class="text-headline-md font-headline-md text-primary tracking-tight">@(_touristProfile.FullName ?? "Unknown User")</h1>
+                        <h1 class="text-headline-md font-headline-md text-primary tracking-tight">@(_touristProfile.FullName)</h1>
                         <span class="material-symbols-outlined text-secondary text-[20px]" title="Conservation Advocate">park</span>
                     </div>
+                    @if (!string.IsNullOrWhiteSpace(_touristProfile.FormattedUsername))
+                    {
+                        <p class="text-label-md font-mono font-semibold text-secondary">@_touristProfile.FormattedUsername</p>
+                    }
                     <p class="flex items-center gap-1 text-on-surface-variant text-body-sm font-body-sm">
                         <span class="material-symbols-outlined text-[16px] text-outline">location_on</span>
                         <span>@(!string.IsNullOrEmpty(_touristProfile.CityName) ? _touristProfile.CityName : "Pakistan")</span>
@@ -183,7 +187,7 @@ else
                     </div>
                     <div class="min-w-0">
                         <h3 class="text-sm font-bold text-primary truncate">@(_touristProfile?.FullName ?? "User")</h3>
-                        <p class="text-[11px] text-on-surface-variant truncate">Tourist Account</p>
+                        <p class="text-[11px] text-on-surface-variant truncate">@(!string.IsNullOrWhiteSpace(_touristProfile?.FormattedUsername) ? _touristProfile!.FormattedUsername : "Tourist Account")</p>
                     </div>
                 </div>
                 <button type="button" @onclick="() => _isMenuOpen = false" class="w-8 h-8 rounded-full flex items-center justify-center text-outline hover:bg-surface-container transition-colors">
@@ -281,9 +285,10 @@ else
             return;
         }
 
-        var userId = _user.GoogleUserId;
-        var hasCachedProfile = AppState.CachedTouristProfile != null && string.Equals(AppState.CachedProfileUserId, userId, StringComparison.OrdinalIgnoreCase);
-        var hasCachedBookings = AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, userId, StringComparison.OrdinalIgnoreCase);
+        var googleUserId = _user.GoogleUserId;
+        var touristId = _user.TouristId ?? string.Empty;
+        var hasCachedProfile = AppState.CachedTouristProfile != null && string.Equals(AppState.CachedProfileUserId, googleUserId, StringComparison.OrdinalIgnoreCase);
+        var hasCachedBookings = AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, touristId, StringComparison.OrdinalIgnoreCase);
 
         if (!forceRefresh && hasCachedProfile && hasCachedBookings)
         {
@@ -302,20 +307,29 @@ else
             }
             else
             {
-                _touristProfile = await TouristService.GetProfileAsync(userId);
-                if (_touristProfile == null && !AppState.IsOnline)
+                _touristProfile = await TouristService.GetProfileAsync(googleUserId);
+                if (_touristProfile == null && AppState.IsOnline)
+                {
+                    Navigation.NavigateTo("/onboarding/step1", replace: true);
+                    return;
+                }
+                if (_touristProfile == null && !AppState.IsOnline && _user.HasTourist)
                 {
                     _touristProfile = new TouristProfileModel
                     {
-                        GoogleUserId = userId,
-                        FullName = _user.FullName ?? "EcoConnect Traveler",
+                        TouristId = touristId,
+                        GoogleUserId = googleUserId,
+                        FullName = !string.IsNullOrWhiteSpace(_user.TouristFullName) ? _user.TouristFullName! : "EcoConnect Traveler",
+                        Username = _user.TouristUsername ?? string.Empty,
                         EmailAddress = _user.EmailAddress ?? string.Empty
                     };
                 }
                 if (_touristProfile != null)
                 {
+                    await AuthService.UpdateTouristSessionAsync(_touristProfile);
+                    touristId = _touristProfile.TouristId;
                     AppState.CachedTouristProfile = _touristProfile;
-                    AppState.CachedProfileUserId = userId;
+                    AppState.CachedProfileUserId = googleUserId;
                     AppState.SetTouristInfo(_touristProfile.ProfileImageUrl, _touristProfile.FullName);
                 }
             }
@@ -325,11 +339,15 @@ else
             {
                 allBookings = AppState.CachedMyBookings!;
             }
+            else if (!string.IsNullOrWhiteSpace(touristId))
+            {
+                allBookings = await BookingService.GetMyBookingsAsync(touristId);
+                AppState.CachedMyBookings = allBookings;
+                AppState.CachedBookingsUserId = touristId;
+            }
             else
             {
-                allBookings = await BookingService.GetMyBookingsAsync(userId);
-                AppState.CachedMyBookings = allBookings;
-                AppState.CachedBookingsUserId = userId;
+                allBookings = new List<BookingResponseModel>();
             }
 
             // Only show completed/attended trips
@@ -366,7 +384,7 @@ else
 
     private string GetProfileFallbackAvatarUrl(string? fullName)
     {
-        var name = string.IsNullOrWhiteSpace(fullName) ? (_user?.FullName ?? "U") : fullName;
+        var name = string.IsNullOrWhiteSpace(fullName) ? (_user?.TouristFullName ?? "U") : fullName;
         if (!AppState.IsOnline)
             return AppStateService.BuildInitialsAvatarDataUri(name);
         return $"https://ui-avatars.com/api/?name={Uri.EscapeDataString(name)}&background=ccebc7&color=07251a";
@@ -374,25 +392,29 @@ else
 
     private string GetOfflineAvatarDataUri()
     {
-        var name = _touristProfile?.FullName ?? _user?.FullName ?? "U";
+        var name = _touristProfile?.FullName ?? _user?.TouristFullName ?? "U";
         return AppStateService.BuildInitialsAvatarDataUri(name);
     }
 
     private async Task LogoutAsync()
     {
         _isMenuOpen = false;
-        var uid = AuthService.CurrentUser?.GoogleUserId;
-        if (!string.IsNullOrWhiteSpace(uid))
+        var cacheIds = new[] { AuthService.CurrentUser?.TouristId, AuthService.CurrentUser?.GoogleUserId }
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var cid in cacheIds)
         {
             try
             {
-                await OfflineSyncService.ClearUserOfflineCacheAsync(uid);
+                await OfflineSyncService.ClearUserOfflineCacheAsync(cid!);
             }
             catch { }
         }
         AppState.ClearAllCaches();
+        AppState.ResetModeOnLogout();
         AuthService.Logout();
-        Navigation.NavigateTo("/");
+        Navigation.NavigateTo("/", replace: true);
     }
 
     public void Dispose()

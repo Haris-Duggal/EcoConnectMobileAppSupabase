@@ -39,38 +39,44 @@ namespace Services
             _hubClient = hubClient;
         }
 
-        public async Task<List<TripConversationModel>> GetMyTripConversationsAsync(string googleUserId)
+        private static bool IsAgencyProfileId(string? id) =>
+            !string.IsNullOrWhiteSpace(id) && id.StartsWith("AG", StringComparison.OrdinalIgnoreCase);
+
+        public async Task<List<TripConversationModel>> GetMyTripConversationsAsync(string profileId)
         {
-            if (string.IsNullOrWhiteSpace(googleUserId))
+            if (string.IsNullOrWhiteSpace(profileId))
                 return new List<TripConversationModel>();
 
             if (_connectivity != null && !_connectivity.IsOnline)
             {
                 return _offlineDb != null
-                    ? await _offlineDb.GetUserConversationsAsync(googleUserId)
+                    ? await _offlineDb.GetUserConversationsAsync(profileId)
                     : new List<TripConversationModel>();
             }
 
             try
             {
-                // Fetch confirmed/completed booking schedule IDs for this user so historical confirmed bookings also appear
+                var isAgency = IsAgencyProfileId(profileId);
                 var confirmedScheduleIds = new HashSet<int>();
-                try
+                if (!isAgency)
                 {
-                    var userBookings = await _http.GetFromJsonAsync<List<ConfirmedBookingScheduleDto>>(
-                        $"bookings?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&status=in.(Confirmed,Paid,Completed)&select=scheduleid",
-                        _jsonOptions);
-                    if (userBookings != null)
+                    try
                     {
-                        foreach (var b in userBookings.Where(b => b.ScheduleId.HasValue))
+                        var userBookings = await _http.GetFromJsonAsync<List<ConfirmedBookingScheduleDto>>(
+                            $"bookings?touristid=eq.{Uri.EscapeDataString(profileId)}&status=in.(Confirmed,Paid,Completed)&select=scheduleid",
+                            _jsonOptions);
+                        if (userBookings != null)
                         {
-                            confirmedScheduleIds.Add(b.ScheduleId!.Value);
+                            foreach (var b in userBookings.Where(b => b.ScheduleId.HasValue))
+                            {
+                                confirmedScheduleIds.Add(b.ScheduleId!.Value);
+                            }
                         }
                     }
+                    catch { }
                 }
-                catch { }
 
-                var url = "conversations?select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,tripcode,isprivate,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)&order=createdat.desc";
+                var url = "conversations?select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,tripcode,isprivate,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(agencyid,googleuserid)),conversationmembers(touristid,agencyid,role)&order=createdat.desc";
                 var response = await _http.GetAsync(url);
                 response.EnsureSuccessStatusCode();
 
@@ -80,30 +86,30 @@ namespace Services
                 foreach (var r in rows)
                 {
                     var isMember = r.ConversationMembers != null &&
-                                   r.ConversationMembers.Any(m => string.Equals(m.GoogleUserId, googleUserId, StringComparison.OrdinalIgnoreCase));
-                    var isAgencyOwner = string.Equals(r.PackageSchedules?.Agencies?.GoogleUserId, googleUserId, StringComparison.OrdinalIgnoreCase) ||
-                                        string.Equals(r.AgencyUserId, googleUserId, StringComparison.OrdinalIgnoreCase);
-                    var hasConfirmedBooking = confirmedScheduleIds.Contains(r.ScheduleId);
+                                   r.ConversationMembers.Any(m => isAgency
+                                       ? string.Equals(m.AgencyId, profileId, StringComparison.OrdinalIgnoreCase)
+                                       : string.Equals(m.TouristId, profileId, StringComparison.OrdinalIgnoreCase));
+                    var rowAgencyId = r.AgencyId ?? r.PackageSchedules?.AgencyId ?? r.PackageSchedules?.Agencies?.AgencyId;
+                    var isAgencyOwner = isAgency && string.Equals(rowAgencyId, profileId, StringComparison.OrdinalIgnoreCase);
+                    var hasConfirmedBooking = !isAgency && confirmedScheduleIds.Contains(r.ScheduleId);
 
                     if (isMember || isAgencyOwner || hasConfirmedBooking)
                     {
-                        // Auto-heal missing conversationmembers entry if user is agency owner or has confirmed booking
                         if (!isMember && r.ConversationId > 0)
                         {
                             var role = isAgencyOwner ? "Admin" : "Member";
                             try
                             {
-                                await _http.PostAsJsonAsync("conversationmembers", new
-                                {
-                                    conversationid = r.ConversationId,
-                                    googleuserid = googleUserId,
-                                    role = role
-                                });
+                                object memberPayload = isAgencyOwner
+                                    ? new { conversationid = r.ConversationId, agencyid = profileId, role = "Admin" }
+                                    : new { conversationid = r.ConversationId, touristid = profileId, role = "Member" };
+                                await _http.PostAsJsonAsync("conversationmembers", memberPayload);
                                 r.ConversationMembers ??= new List<ConversationMemberRow>();
                                 r.ConversationMembers.Add(new ConversationMemberRow
                                 {
                                     ConversationId = r.ConversationId,
-                                    GoogleUserId = googleUserId,
+                                    AgencyId = isAgencyOwner ? profileId : null,
+                                    TouristId = isAgencyOwner ? null : profileId,
                                     Role = role,
                                     JoinedAt = DateTime.UtcNow
                                 });
@@ -116,12 +122,12 @@ namespace Services
                 }
 
                 var result = matchingRows
-                    .Select(r => MapConversationRow(r, googleUserId))
+                    .Select(r => MapConversationRow(r, profileId))
                     .ToList();
 
                 if (_offlineDb != null)
                 {
-                    await _offlineDb.SaveUserConversationsAsync(googleUserId, result);
+                    await _offlineDb.SaveUserConversationsAsync(profileId, result);
                 }
 
                 return result;
@@ -131,26 +137,31 @@ namespace Services
                 Console.WriteLine($"Error fetching trip conversations: {ex.Message}");
                 if (_offlineDb != null)
                 {
-                    return await _offlineDb.GetUserConversationsAsync(googleUserId);
+                    return await _offlineDb.GetUserConversationsAsync(profileId);
                 }
                 return new List<TripConversationModel>();
             }
         }
 
-        public async Task<TripConversationModel?> GetOrCreateTripGroupAsync(int scheduleId, string googleUserId)
+        public async Task<TripConversationModel?> GetOrCreateTripGroupAsync(int scheduleId, string profileId)
         {
+            var isAgency = IsAgencyProfileId(profileId);
             try
             {
                 try
                 {
                     var rpcRes = await _http.PostAsJsonAsync(
-                        "rpc/sp_api_chat_getorcreatetripgroup",
-                        new { p_schedule_id = scheduleId, p_google_user_id = googleUserId });
+                        "rpc/sp_api_chat_ensure_trip_group",
+                        new
+                        {
+                            p_schedule_id = scheduleId,
+                            p_agency_id = isAgency ? profileId : null,
+                            p_tourist_id = !isAgency ? profileId : null
+                        });
 
                     if (rpcRes.IsSuccessStatusCode)
                     {
-                        var rpcRows = await rpcRes.Content.ReadFromJsonAsync<List<TripConversationModel>>(_jsonOptions);
-                        var conv = rpcRows?.FirstOrDefault();
+                        var conv = await rpcRes.Content.ReadFromJsonAsync<TripConversationModel>(_jsonOptions);
                         if (conv != null && conv.ConversationId > 0)
                         {
                             conv.GroupName = !string.IsNullOrWhiteSpace(conv.GroupName) ? conv.GroupName : "Expedition Group";
@@ -158,59 +169,46 @@ namespace Services
                             conv.AgencyUserId ??= string.Empty;
                             conv.Status = string.IsNullOrWhiteSpace(conv.Status) ? "Active" : conv.Status;
                             conv.PackageId ??= string.Empty;
-                            try
-                            {
-                                var codeRows = await _http.GetFromJsonAsync<List<ScheduleCodeMetaDto>>(
-                                    $"packageschedules?scheduleid=eq.{scheduleId}&select=tripcode,isprivate",
-                                    _jsonOptions);
-                                var meta = codeRows?.FirstOrDefault();
-                                if (meta != null)
-                                {
-                                    conv.TripCode = meta.TripCode;
-                                    conv.IsPrivate = meta.IsPrivate;
-                                }
-                            }
-                            catch { }
                             return conv;
                         }
                     }
                 }
                 catch (Exception rpcEx)
                 {
-                    Console.WriteLine($"RPC sp_api_chat_getorcreatetripgroup failed, falling back to REST: {rpcEx.Message}");
+                    Console.WriteLine($"RPC sp_api_chat_ensure_trip_group failed, falling back to REST: {rpcEx.Message}");
                 }
 
-                var url = $"conversations?scheduleid=eq.{scheduleId}&select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,tripcode,isprivate,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(googleuserid)),conversationmembers(googleuserid,role)";
+                var url = $"conversations?scheduleid=eq.{scheduleId}&select=*,packageschedules(scheduleid,packageid,agencyid,startdate,starttime,iscancelled,completedat,tripcode,isprivate,packages(title,days,packageimages(imageurl,isthumbnail)),agencies(agencyid,googleuserid)),conversationmembers(touristid,agencyid,role)";
                 var existing = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions);
                 if (existing != null && existing.Count > 0)
                 {
                     var existingConv = existing[0];
-                    var ownerId = existingConv.PackageSchedules?.Agencies?.GoogleUserId ?? existingConv.AgencyUserId ?? googleUserId;
-                    await EnsureScheduleMembersSyncedAsync(existingConv.ConversationId, scheduleId, ownerId);
+                    var ownerAgencyId = existingConv.AgencyId ?? existingConv.PackageSchedules?.AgencyId ?? (isAgency ? profileId : string.Empty);
+                    await EnsureScheduleMembersSyncedAsync(existingConv.ConversationId, scheduleId, ownerAgencyId);
 
                     var refreshedExisting = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions);
                     if (refreshedExisting != null && refreshedExisting.Count > 0)
-                        return MapConversationRow(refreshedExisting[0], googleUserId);
+                        return MapConversationRow(refreshedExisting[0], profileId);
 
-                    return MapConversationRow(existingConv, googleUserId);
+                    return MapConversationRow(existingConv, profileId);
                 }
 
-                // Fetch schedule details (including agency owner googleuserid) to create conversation
                 var schedRows = await _http.GetFromJsonAsync<List<ConversationScheduleDto>>(
-                    $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,packageid,agencyid,startdate,starttime,packages(title,days),agencies(googleuserid)",
+                    $"packageschedules?scheduleid=eq.{scheduleId}&select=scheduleid,packageid,agencyid,startdate,starttime,packages(title,days),agencies(agencyid,googleuserid)",
                     _jsonOptions);
                 var sched = schedRows?.FirstOrDefault();
                 if (sched == null)
                     return null;
 
-                var agencyUserId = sched.Agencies?.GoogleUserId ?? googleUserId;
+                var agencyId = sched.AgencyId ?? sched.Agencies?.AgencyId ?? (isAgency ? profileId : string.Empty);
+                var agencyUserId = sched.Agencies?.GoogleUserId ?? string.Empty;
 
                 var insertReq = new HttpRequestMessage(HttpMethod.Post, "conversations")
                 {
                     Content = JsonContent.Create(new
                     {
                         scheduleid = scheduleId,
-                        agencyid = sched.AgencyId,
+                        agencyid = agencyId,
                         agencyuserid = agencyUserId,
                         groupname = $"{sched.Packages?.Title ?? "Expedition"} ({sched.StartDate:MMM dd})",
                         status = "Active"
@@ -225,11 +223,11 @@ namespace Services
                     var conv = created?.FirstOrDefault();
                     if (conv != null)
                     {
-                        await EnsureScheduleMembersSyncedAsync(conv.ConversationId, scheduleId, agencyUserId);
+                        await EnsureScheduleMembersSyncedAsync(conv.ConversationId, scheduleId, agencyId);
 
                         var refreshed = await _http.GetFromJsonAsync<List<ConversationJoinedRow>>(url, _jsonOptions);
                         if (refreshed != null && refreshed.Count > 0)
-                            return MapConversationRow(refreshed[0], googleUserId);
+                            return MapConversationRow(refreshed[0], profileId);
                     }
                 }
             }
@@ -240,7 +238,7 @@ namespace Services
             return null;
         }
 
-        private async Task EnsureScheduleMembersSyncedAsync(long conversationId, int scheduleId, string agencyUserId)
+        private async Task EnsureScheduleMembersSyncedAsync(long conversationId, int scheduleId, string agencyId)
         {
             if (conversationId <= 0)
                 return;
@@ -248,39 +246,39 @@ namespace Services
             try
             {
                 var existingMembers = await _http.GetFromJsonAsync<List<ConversationMemberRow>>(
-                    $"conversationmembers?conversationid=eq.{conversationId}&select=conversationid,googleuserid,role",
+                    $"conversationmembers?conversationid=eq.{conversationId}&select=conversationid,touristid,agencyid,role",
                     _jsonOptions) ?? new List<ConversationMemberRow>();
 
-                var memberIds = new HashSet<string>(
-                    existingMembers.Where(m => !string.IsNullOrWhiteSpace(m.GoogleUserId)).Select(m => m.GoogleUserId!),
+                var memberProfileIds = new HashSet<string>(
+                    existingMembers.Select(m => m.AgencyId ?? m.TouristId ?? string.Empty).Where(id => !string.IsNullOrWhiteSpace(id)),
                     StringComparer.OrdinalIgnoreCase);
 
-                if (!string.IsNullOrWhiteSpace(agencyUserId) && !memberIds.Contains(agencyUserId))
+                if (!string.IsNullOrWhiteSpace(agencyId) && !memberProfileIds.Contains(agencyId))
                 {
                     await _http.PostAsJsonAsync("conversationmembers", new
                     {
                         conversationid = conversationId,
-                        googleuserid = agencyUserId,
+                        agencyid = agencyId,
                         role = "Admin"
                     });
-                    memberIds.Add(agencyUserId);
+                    memberProfileIds.Add(agencyId);
                 }
 
-                var confirmedBookings = await _http.GetFromJsonAsync<List<ConfirmedBookingUserDto>>(
-                    $"bookings?scheduleid=eq.{scheduleId}&status=in.(Confirmed,Paid,Completed)&select=googleuserid",
-                    _jsonOptions) ?? new List<ConfirmedBookingUserDto>();
+                var confirmedBookings = await _http.GetFromJsonAsync<List<ConfirmedBookingTouristDto>>(
+                    $"bookings?scheduleid=eq.{scheduleId}&status=in.(Confirmed,Paid,Completed)&select=touristid",
+                    _jsonOptions) ?? new List<ConfirmedBookingTouristDto>();
 
                 foreach (var b in confirmedBookings)
                 {
-                    if (!string.IsNullOrWhiteSpace(b.GoogleUserId) && !memberIds.Contains(b.GoogleUserId))
+                    if (!string.IsNullOrWhiteSpace(b.TouristId) && !memberProfileIds.Contains(b.TouristId))
                     {
                         await _http.PostAsJsonAsync("conversationmembers", new
                         {
                             conversationid = conversationId,
-                            googleuserid = b.GoogleUserId,
+                            touristid = b.TouristId,
                             role = "Member"
                         });
-                        memberIds.Add(b.GoogleUserId);
+                        memberProfileIds.Add(b.TouristId);
                     }
                 }
             }
@@ -301,43 +299,31 @@ namespace Services
 
             try
             {
-                var membersRes = await _http.GetAsync($"conversationmembers?conversationid=eq.{conversationId}&order=joinedat.asc");
+                var membersRes = await _http.GetAsync(
+                    $"conversationmembers?conversationid=eq.{conversationId}&select=conversationid,role,joinedat,touristid,agencyid,tourists(touristid,fullname,username,profileimageurl),agencies(agencyid,agencyname,logourl)&order=joinedat.asc");
                 membersRes.EnsureSuccessStatusCode();
-                var members = await membersRes.Content.ReadFromJsonAsync<List<ConversationMemberRow>>(_jsonOptions) ?? new List<ConversationMemberRow>();
-
-                if (members.Count == 0)
-                {
-                    if (_offlineDb != null)
-                        await _offlineDb.SaveTripMembersAsync(conversationId, new List<TripMemberModel>());
-                    return new List<TripMemberModel>();
-                }
-
-                var userIdsCsv = string.Join(",", members.Select(m => m.GoogleUserId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct());
-                var usersRes = await _http.GetAsync($"googleusers?googleuserid=in.({userIdsCsv})&select=googleuserid,fullname,emailaddress,tourists(profileimageurl),agencies(agencyname,logourl)");
-                usersRes.EnsureSuccessStatusCode();
-                var users = await usersRes.Content.ReadFromJsonAsync<List<MemberUserDto>>(_jsonOptions) ?? new List<MemberUserDto>();
-
-                var userLookup = users.ToDictionary(u => u.GoogleUserId ?? string.Empty, u => u, StringComparer.OrdinalIgnoreCase);
+                var members = await membersRes.Content.ReadFromJsonAsync<List<ConversationMemberJoinedRow>>(_jsonOptions) ?? new List<ConversationMemberJoinedRow>();
 
                 var mapped = members.Select(m =>
                 {
-                    userLookup.TryGetValue(m.GoogleUserId ?? string.Empty, out var u);
-                    var isAdmin = string.Equals(m.Role, "Admin", StringComparison.OrdinalIgnoreCase);
-                    var avatar = isAdmin
-                        ? (u?.Agencies?.FirstOrDefault()?.LogoUrl ?? u?.Tourists?.FirstOrDefault()?.ProfileImageUrl)
-                        : (u?.Tourists?.FirstOrDefault()?.ProfileImageUrl ?? u?.Agencies?.FirstOrDefault()?.LogoUrl);
+                    var isAdmin = string.Equals(m.Role, "Admin", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(m.AgencyId);
+                    var displayName = isAdmin
+                        ? (!string.IsNullOrWhiteSpace(m.Agencies?.AgencyName) ? m.Agencies!.AgencyName! : "Trip Organizer")
+                        : (!string.IsNullOrWhiteSpace(m.Tourists?.FullName) ? m.Tourists!.FullName! : "Trekker");
 
-                    var displayName = isAdmin && !string.IsNullOrWhiteSpace(u?.Agencies?.FirstOrDefault()?.AgencyName)
-                        ? u!.Agencies!.First().AgencyName!
-                        : (u?.FullName ?? "Trekker");
+                    var avatar = isAdmin
+                        ? m.Agencies?.LogoUrl
+                        : m.Tourists?.ProfileImageUrl;
 
                     return new TripMemberModel
                     {
-                        GoogleUserId = m.GoogleUserId ?? string.Empty,
+                        GoogleUserId = m.AgencyId ?? m.TouristId ?? string.Empty,
+                        TouristId = m.TouristId,
+                        AgencyId = m.AgencyId,
                         FullName = displayName,
-                        EmailAddress = u?.EmailAddress,
+                        Username = isAdmin ? null : m.Tourists?.Username,
                         ProfileImageUrl = avatar,
-                        Role = m.Role ?? "Member",
+                        Role = isAdmin ? "Admin" : (m.Role ?? "Member"),
                         JoinedAt = m.JoinedAt
                     };
                 }).ToList();
@@ -389,16 +375,28 @@ namespace Services
 
                 try
                 {
-                    var row = new
-                    {
-                        conversationid = message.ConversationId,
-                        senderuserid = message.SenderUserId,
-                        sendername = message.SenderName,
-                        senderavatar = message.SenderAvatar,
-                        content = message.Content,
-                        replytoid = message.ReplyToId,
-                        sentat = message.SentAt
-                    };
+                    var isAgency = IsAgencyProfileId(message.SenderUserId);
+                    object row = isAgency
+                        ? new
+                        {
+                            conversationid = message.ConversationId,
+                            agencyid = message.SenderUserId,
+                            sendername = message.SenderName,
+                            senderavatar = message.SenderAvatar,
+                            content = message.Content,
+                            replytoid = message.ReplyToId,
+                            sentat = message.SentAt
+                        }
+                        : new
+                        {
+                            conversationid = message.ConversationId,
+                            touristid = message.SenderUserId,
+                            sendername = message.SenderName,
+                            senderavatar = message.SenderAvatar,
+                            content = message.Content,
+                            replytoid = message.ReplyToId,
+                            sentat = message.SentAt
+                        };
                     var res = await _http.PostAsJsonAsync("messages", row);
                     if (res.IsSuccessStatusCode)
                     {
@@ -438,16 +436,28 @@ namespace Services
 
                 try
                 {
-                    var row = new
-                    {
-                        conversationid = msg.ConversationId,
-                        senderuserid = msg.SenderUserId,
-                        sendername = msg.SenderName,
-                        senderavatar = msg.SenderAvatar,
-                        content = msg.Content,
-                        replytoid = msg.ReplyToId,
-                        sentat = msg.SentAt
-                    };
+                    var isAgency = IsAgencyProfileId(msg.SenderUserId);
+                    object row = isAgency
+                        ? new
+                        {
+                            conversationid = msg.ConversationId,
+                            agencyid = msg.SenderUserId,
+                            sendername = msg.SenderName,
+                            senderavatar = msg.SenderAvatar,
+                            content = msg.Content,
+                            replytoid = msg.ReplyToId,
+                            sentat = msg.SentAt
+                        }
+                        : new
+                        {
+                            conversationid = msg.ConversationId,
+                            touristid = msg.SenderUserId,
+                            sendername = msg.SenderName,
+                            senderavatar = msg.SenderAvatar,
+                            content = msg.Content,
+                            replytoid = msg.ReplyToId,
+                            sentat = msg.SentAt
+                        };
                     var res = await _http.PostAsJsonAsync("messages", row);
                     if (res.IsSuccessStatusCode)
                     {
@@ -505,7 +515,8 @@ namespace Services
                     var rows = unsynced.Select(m => new
                     {
                         conversationid = conversationId,
-                        senderuserid = m.SenderUserId,
+                        agencyid = IsAgencyProfileId(m.SenderUserId) ? m.SenderUserId : null,
+                        touristid = !IsAgencyProfileId(m.SenderUserId) ? m.SenderUserId : null,
                         sendername = m.SenderName,
                         senderavatar = m.SenderAvatar,
                         content = m.Content,
@@ -567,17 +578,21 @@ namespace Services
                 var rows = await response.Content.ReadFromJsonAsync<List<ArchivedServerMessageDto>>(_jsonOptions);
                 if (rows != null)
                 {
-                    var mapped = rows.Select(s => new ChatMessageModel
+                    var mapped = rows.Select(s =>
                     {
-                        LocalId = s.MessageId,
-                        ConversationId = s.ConversationId,
-                        SenderUserId = s.SenderUserId ?? string.Empty,
-                        SenderName = s.SenderName ?? "Trekker",
-                        SenderAvatar = s.SenderAvatar,
-                        Content = s.Content ?? string.Empty,
-                        ReplyToId = s.ReplyToId,
-                        SentAt = s.SentAt,
-                        IsMe = string.Equals(s.SenderUserId, googleUserId, StringComparison.OrdinalIgnoreCase)
+                        var senderProfileId = s.AgencyId ?? s.TouristId ?? s.SenderUserId ?? string.Empty;
+                        return new ChatMessageModel
+                        {
+                            LocalId = s.MessageId,
+                            ConversationId = s.ConversationId,
+                            SenderUserId = senderProfileId,
+                            SenderName = s.SenderName ?? "Trekker",
+                            SenderAvatar = s.SenderAvatar,
+                            Content = s.Content ?? string.Empty,
+                            ReplyToId = s.ReplyToId,
+                            SentAt = s.SentAt,
+                            IsMe = string.Equals(senderProfileId, googleUserId, StringComparison.OrdinalIgnoreCase)
+                        };
                     }).ToList();
 
                     if (mapped.Count > 0)
@@ -596,20 +611,22 @@ namespace Services
             return await _localDb.GetMessagesAsync(conversationId, googleUserId);
         }
 
-        private static TripConversationModel MapConversationRow(ConversationJoinedRow r, string viewerUserId)
+        private static TripConversationModel MapConversationRow(ConversationJoinedRow r, string viewerProfileId)
         {
             var sched = r.PackageSchedules;
             var pkg = sched?.Packages;
             var coverImg = pkg?.PackageImages?.FirstOrDefault(i => i.IsThumbnail)?.ImageUrl
                         ?? pkg?.PackageImages?.FirstOrDefault()?.ImageUrl;
+            var agencyId = r.AgencyId ?? sched?.AgencyId ?? r.PackageSchedules?.Agencies?.AgencyId ?? string.Empty;
             var agencyUserId = sched?.Agencies?.GoogleUserId ?? r.AgencyUserId ?? string.Empty;
             var days = pkg?.Days ?? 1;
             var startDate = sched?.StartDate ?? r.CreatedAt;
             var endDateTime = startDate.Date.Add(sched?.StartTime ?? TimeSpan.Zero).AddDays(days);
             var hasEnded = (sched?.CompletedAt.HasValue == true) || DateTime.UtcNow > endDateTime;
 
-            var isAdmin = string.Equals(agencyUserId, viewerUserId, StringComparison.OrdinalIgnoreCase) ||
-                          (r.ConversationMembers?.Any(m => string.Equals(m.GoogleUserId, viewerUserId, StringComparison.OrdinalIgnoreCase) && string.Equals(m.Role, "Admin", StringComparison.OrdinalIgnoreCase)) ?? false);
+            var isAgencyViewer = IsAgencyProfileId(viewerProfileId);
+            var isAdmin = (isAgencyViewer && string.Equals(agencyId, viewerProfileId, StringComparison.OrdinalIgnoreCase)) ||
+                          (isAgencyViewer && (r.ConversationMembers?.Any(m => string.Equals(m.AgencyId, viewerProfileId, StringComparison.OrdinalIgnoreCase) && string.Equals(m.Role, "Admin", StringComparison.OrdinalIgnoreCase)) ?? false));
 
             return new TripConversationModel
             {
@@ -617,7 +634,7 @@ namespace Services
                 ScheduleId = r.ScheduleId,
                 GroupName = !string.IsNullOrWhiteSpace(r.GroupName) ? r.GroupName : (pkg?.Title ?? "Expedition Group"),
                 GroupImageUrl = coverImg,
-                AgencyId = r.AgencyId ?? sched?.AgencyId ?? string.Empty,
+                AgencyId = agencyId,
                 AgencyUserId = agencyUserId,
                 Status = r.Status ?? "Active",
                 CreatedAt = r.CreatedAt,
@@ -677,37 +694,41 @@ namespace Services
 
         private class ConversationAgencyDto
         {
+            public string? AgencyId { get; set; }
             public string? GoogleUserId { get; set; }
         }
 
         private class ConversationMemberRow
         {
             public long ConversationId { get; set; }
-            public string? GoogleUserId { get; set; }
+            public string? TouristId { get; set; }
+            public string? AgencyId { get; set; }
             public string? Role { get; set; }
             public DateTime JoinedAt { get; set; }
         }
 
-        private class MemberUserDto
+        private class ConversationMemberJoinedRow
         {
-            public string? GoogleUserId { get; set; }
-            public string? FullName { get; set; }
-            public string? EmailAddress { get; set; }
-
-            [JsonConverter(typeof(SingleOrListJsonConverter<MemberTouristDto>))]
-            public List<MemberTouristDto>? Tourists { get; set; }
-
-            [JsonConverter(typeof(SingleOrListJsonConverter<MemberAgencyDto>))]
-            public List<MemberAgencyDto>? Agencies { get; set; }
+            public long ConversationId { get; set; }
+            public string? TouristId { get; set; }
+            public string? AgencyId { get; set; }
+            public string? Role { get; set; }
+            public DateTime JoinedAt { get; set; }
+            public MemberTouristDto? Tourists { get; set; }
+            public MemberAgencyDto? Agencies { get; set; }
         }
 
         private class MemberTouristDto
         {
+            public string? TouristId { get; set; }
+            public string? FullName { get; set; }
+            public string? Username { get; set; }
             public string? ProfileImageUrl { get; set; }
         }
 
         private class MemberAgencyDto
         {
+            public string? AgencyId { get; set; }
             public string? AgencyName { get; set; }
             public string? LogoUrl { get; set; }
         }
@@ -716,6 +737,8 @@ namespace Services
         {
             public long MessageId { get; set; }
             public long ConversationId { get; set; }
+            public string? TouristId { get; set; }
+            public string? AgencyId { get; set; }
             public string? SenderUserId { get; set; }
             public string? SenderName { get; set; }
             public string? SenderAvatar { get; set; }
@@ -729,9 +752,9 @@ namespace Services
             public int? ScheduleId { get; set; }
         }
 
-        private class ConfirmedBookingUserDto
+        private class ConfirmedBookingTouristDto
         {
-            public string? GoogleUserId { get; set; }
+            public string? TouristId { get; set; }
         }
 
         private class ScheduleCodeMetaDto

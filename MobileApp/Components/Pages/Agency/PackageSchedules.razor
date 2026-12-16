@@ -342,10 +342,10 @@
 
     private async Task OpenGroupChatAsync(int scheduleId)
     {
-        var userId = AuthService.CurrentUser?.GoogleUserId;
-        if (!string.IsNullOrEmpty(userId))
+        var agencyId = !string.IsNullOrEmpty(_agencyId) ? _agencyId : AuthService.CurrentUser?.AgencyId;
+        if (!string.IsNullOrEmpty(agencyId))
         {
-            var group = await ChatService.GetOrCreateTripGroupAsync(scheduleId, userId);
+            var group = await ChatService.GetOrCreateTripGroupAsync(scheduleId, agencyId);
             if (group != null && group.ConversationId > 0)
             {
                 Navigation.NavigateTo($"/chat/{group.ConversationId}");

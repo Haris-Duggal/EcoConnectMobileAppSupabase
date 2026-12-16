@@ -253,17 +253,25 @@
     private void SwitchToTourist()
     {
         _isMenuOpen = false;
-        AppState.SwitchToTouristMode();
-        Navigation.NavigateTo("/profile");
+        if (AuthService.CurrentUser?.HasTourist == true)
+        {
+            AppState.SwitchToTouristMode();
+            Navigation.NavigateTo("/home");
+        }
+        else
+        {
+            // Keep CurrentMode = Agency until tourist profile creation succeeds
+            Navigation.NavigateTo("/onboarding/step1?from=agency");
+        }
     }
 
     private void Logout()
     {
         _isMenuOpen = false;
         AppState.ClearAllCaches();
-        AppState.SwitchToTouristMode();
+        AppState.ResetModeOnLogout();
         AuthService.Logout();
-        Navigation.NavigateTo("/");
+        Navigation.NavigateTo("/", replace: true);
     }
 
     public void Dispose()

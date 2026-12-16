@@ -40,21 +40,33 @@ namespace Services
             if (string.IsNullOrWhiteSpace(googleUserId))
                 return null;
 
+            return await FetchProfileAsync($"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select=*,googleusers(emailaddress),cities(cityname)", googleUserId);
+        }
+
+        public async Task<TouristProfileModel?> GetProfileByTouristIdAsync(string touristId)
+        {
+            if (string.IsNullOrWhiteSpace(touristId))
+                return null;
+
+            return await FetchProfileAsync($"tourists?touristid=eq.{Uri.EscapeDataString(touristId)}&select=*,googleusers(emailaddress),cities(cityname)", touristId);
+        }
+
+        private async Task<TouristProfileModel?> FetchProfileAsync(string url, string cacheKey)
+        {
             if (_connectivity != null && !_connectivity.IsOnline)
             {
                 return _offlineDb != null
-                    ? await _offlineDb.GetTouristProfileAsync(googleUserId)
+                    ? await _offlineDb.GetTouristProfileAsync(cacheKey)
                     : null;
             }
 
             try
             {
-                var url = $"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select=*,googleusers(fullname,emailaddress),cities(cityname)";
                 var response = await _httpClient.GetAsync(url);
                 if (!response.IsSuccessStatusCode)
                 {
                     return _offlineDb != null
-                        ? await _offlineDb.GetTouristProfileAsync(googleUserId)
+                        ? await _offlineDb.GetTouristProfileAsync(cacheKey)
                         : null;
                 }
 
@@ -66,8 +78,10 @@ namespace Services
                 var profile = new TouristProfileModel
                 {
                     TouristId = row.TouristId ?? string.Empty,
-                    GoogleUserId = row.GoogleUserId ?? googleUserId,
-                    FullName = row.GoogleUsers?.FullName ?? string.Empty,
+                    GoogleUserId = row.GoogleUserId ?? string.Empty,
+                    FullName = row.FullName ?? string.Empty,
+                    Username = row.Username ?? string.Empty,
+                    UsernameChangedAt = row.UsernameChangedAt,
                     EmailAddress = row.GoogleUsers?.EmailAddress ?? string.Empty,
                     PhoneNumber = row.PhoneNumber ?? string.Empty,
                     CNIC = row.Cnic ?? string.Empty,
@@ -83,7 +97,10 @@ namespace Services
 
                 if (_offlineDb != null)
                 {
-                    await _offlineDb.SaveTouristProfileAsync(googleUserId, profile);
+                    if (!string.IsNullOrWhiteSpace(profile.GoogleUserId))
+                        await _offlineDb.SaveTouristProfileAsync(profile.GoogleUserId, profile);
+                    if (!string.IsNullOrWhiteSpace(profile.TouristId))
+                        await _offlineDb.SaveTouristProfileAsync(profile.TouristId, profile);
                 }
 
                 return profile;
@@ -93,53 +110,115 @@ namespace Services
                 Console.WriteLine($"Error fetching tourist profile: {ex.Message}");
                 if (_offlineDb != null)
                 {
-                    return await _offlineDb.GetTouristProfileAsync(googleUserId);
+                    return await _offlineDb.GetTouristProfileAsync(cacheKey);
                 }
                 return null;
             }
         }
 
-        public async Task<TouristProfileModel?> CreateProfileAsync(string googleUserId, TouristRequestModel model)
+        public async Task<UsernameAvailabilityModel> CheckUsernameAvailabilityAsync(string username, string? excludeTouristId = null)
         {
+            var normalized = NormalizeUsername(username);
+            if (string.IsNullOrWhiteSpace(normalized))
+            {
+                return new UsernameAvailabilityModel
+                {
+                    IsValid = false,
+                    IsAvailable = false,
+                    Normalized = string.Empty,
+                    Message = "Username is required."
+                };
+            }
+
             try
             {
-                var existing = await GetProfileAsync(googleUserId);
-                if (existing != null)
+                var response = await _httpClient.PostAsJsonAsync(
+                    "rpc/sp_api_tourist_check_username",
+                    new
+                    {
+                        p_username = normalized,
+                        p_exclude_tourist_id = string.IsNullOrWhiteSpace(excludeTouristId) ? null : excludeTouristId
+                    });
+
+                if (response.IsSuccessStatusCode)
                 {
-                    return await UpdateProfileAsync(googleUserId, model);
+                    var result = await response.Content.ReadFromJsonAsync<UsernameAvailabilityModel>(_jsonOptions);
+                    if (result != null)
+                        return result;
                 }
-
-                var payload = new
-                {
-                    googleuserid = googleUserId,
-                    phonenumber = model.PhoneNumber?.Trim() ?? string.Empty,
-                    cnic = model.CNIC?.Trim() ?? string.Empty,
-                    cityid = model.CityId,
-                    completeaddress = model.CompleteAddress?.Trim() ?? string.Empty,
-                    bio = model.Bio,
-                    profileimageurl = model.ProfileImageUrl,
-                    coverurl = model.CoverUrl
-                };
-
-                var req = new HttpRequestMessage(HttpMethod.Post, "tourists")
-                {
-                    Content = JsonContent.Create(payload)
-                };
-                return await SendProfileSaveAsync(req, googleUserId, model.FullName);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error creating tourist profile: {ex.Message}");
+                Console.WriteLine($"Username availability check failed: {ex.Message}");
             }
-            return null;
+
+            return new UsernameAvailabilityModel
+            {
+                IsValid = false,
+                IsAvailable = false,
+                Normalized = normalized,
+                Message = "Could not verify username availability. Please check your connection."
+            };
+        }
+
+        public static string NormalizeUsername(string? raw) =>
+            (raw ?? string.Empty).Trim().TrimStart('@').ToLowerInvariant();
+
+        public async Task<TouristProfileModel?> CreateProfileAsync(string googleUserId, TouristRequestModel model)
+        {
+            var existing = await GetProfileAsync(googleUserId);
+            if (existing != null)
+            {
+                return await UpdateProfileAsync(googleUserId, model);
+            }
+
+            var cleanName = model.FullName?.Trim() ?? string.Empty;
+            var cleanUsername = NormalizeUsername(model.Username);
+
+            var payload = new
+            {
+                googleuserid = googleUserId,
+                fullname = cleanName,
+                username = cleanUsername,
+                phonenumber = model.PhoneNumber?.Trim() ?? string.Empty,
+                cnic = model.CNIC?.Trim() ?? string.Empty,
+                cityid = model.CityId,
+                completeaddress = model.CompleteAddress?.Trim() ?? string.Empty,
+                bio = model.Bio,
+                profileimageurl = model.ProfileImageUrl,
+                coverurl = model.CoverUrl
+            };
+
+            var req = new HttpRequestMessage(HttpMethod.Post, "tourists")
+            {
+                Content = JsonContent.Create(payload)
+            };
+            return await SendProfileSaveAsync(req, googleUserId);
         }
 
         public async Task<TouristProfileModel?> UpdateProfileAsync(string googleUserId, TouristRequestModel model)
         {
-            try
-            {
-                var payload = new
+            var existing = await GetProfileAsync(googleUserId);
+            var cleanName = model.FullName?.Trim() ?? string.Empty;
+            var cleanUsername = NormalizeUsername(model.Username);
+            var usernameChanged = existing != null &&
+                                  !string.IsNullOrWhiteSpace(cleanUsername) &&
+                                  !string.Equals(cleanUsername, existing.Username, StringComparison.OrdinalIgnoreCase);
+
+            object payload = usernameChanged
+                ? new
                 {
+                    fullname = cleanName,
+                    username = cleanUsername,
+                    phonenumber = model.PhoneNumber?.Trim() ?? string.Empty,
+                    cnic = model.CNIC?.Trim() ?? string.Empty,
+                    cityid = model.CityId,
+                    completeaddress = model.CompleteAddress?.Trim() ?? string.Empty,
+                    bio = model.Bio
+                }
+                : new
+                {
+                    fullname = cleanName,
                     phonenumber = model.PhoneNumber?.Trim() ?? string.Empty,
                     cnic = model.CNIC?.Trim() ?? string.Empty,
                     cityid = model.CityId,
@@ -147,43 +226,50 @@ namespace Services
                     bio = model.Bio
                 };
 
-                var req = new HttpRequestMessage(HttpMethod.Patch, $"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
-                {
-                    Content = JsonContent.Create(payload)
-                };
-                return await SendProfileSaveAsync(req, googleUserId, model.FullName);
-            }
-            catch (Exception ex)
+            var req = new HttpRequestMessage(HttpMethod.Patch, $"tourists?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
             {
-                Console.WriteLine($"Error updating tourist profile: {ex.Message}");
-            }
-            return null;
+                Content = JsonContent.Create(payload)
+            };
+            return await SendProfileSaveAsync(req, googleUserId);
         }
 
-        private async Task<TouristProfileModel?> SendProfileSaveAsync(HttpRequestMessage req, string googleUserId, string? fullName)
+        private async Task<TouristProfileModel?> SendProfileSaveAsync(HttpRequestMessage req, string googleUserId)
         {
             req.Headers.Add("Prefer", "return=representation");
             var response = await _httpClient.SendAsync(req);
             if (!response.IsSuccessStatusCode)
-                return null;
-
-            if (!string.IsNullOrWhiteSpace(fullName) && !string.IsNullOrWhiteSpace(googleUserId))
             {
-                try
-                {
-                    var nameReq = new HttpRequestMessage(HttpMethod.Patch, $"googleusers?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
-                    {
-                        Content = JsonContent.Create(new { fullname = fullName.Trim() })
-                    };
-                    await _httpClient.SendAsync(nameReq);
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Error updating user full name: {ex.Message}");
-                }
+                var errBody = await response.Content.ReadAsStringAsync();
+                throw new Exception(ParsePostgrestErrorMessage(errBody));
             }
 
             return await GetProfileAsync(googleUserId);
+        }
+
+        private static string ParsePostgrestErrorMessage(string? errBody)
+        {
+            if (string.IsNullOrWhiteSpace(errBody))
+                return "Failed to save profile. Please try again.";
+
+            try
+            {
+                using var doc = JsonDocument.Parse(errBody);
+                var root = doc.RootElement;
+                var code = root.TryGetProperty("code", out var codeEl) ? codeEl.GetString() : null;
+                var msg = root.TryGetProperty("message", out var msgEl) ? msgEl.GetString() : null;
+
+                if (string.Equals(code, "23505", StringComparison.Ordinal) &&
+                    (msg?.Contains("username", StringComparison.OrdinalIgnoreCase) ?? false))
+                {
+                    return "That username is already taken. Please choose another one.";
+                }
+
+                if (!string.IsNullOrWhiteSpace(msg))
+                    return msg!;
+            }
+            catch { }
+
+            return "Failed to save profile. Please check your details and try again.";
         }
 
         public async Task<TouristProfileModel?> UploadProfileImageAsync(string googleUserId, Stream fileStream, string fileName, string contentType)
@@ -271,6 +357,9 @@ namespace Services
         {
             public string? TouristId { get; set; }
             public string? GoogleUserId { get; set; }
+            public string? FullName { get; set; }
+            public string? Username { get; set; }
+            public DateTime? UsernameChangedAt { get; set; }
             public string? PhoneNumber { get; set; }
             public string? Cnic { get; set; }
             public int CityId { get; set; }
@@ -286,7 +375,6 @@ namespace Services
 
         private class GoogleUserNestedDto
         {
-            public string? FullName { get; set; }
             public string? EmailAddress { get; set; }
         }
 

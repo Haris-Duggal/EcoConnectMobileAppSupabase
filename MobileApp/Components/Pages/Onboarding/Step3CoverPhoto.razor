@@ -169,6 +169,7 @@
                     var updated = await TouristService.UploadCoverImageAsync(user.GoogleUserId, stream, file.Name, file.ContentType);
                     if (updated != null)
                     {
+                        await AuthService.UpdateTouristSessionAsync(updated);
                         AppState.CachedTouristProfile = updated;
                         AppState.CachedProfileUserId = user.GoogleUserId;
                     }

@@ -145,6 +145,10 @@
                                 </div>
                                 <div class="flex-1 bg-surface-container px-3 py-1.5 rounded-2xl">
                                     <span class="font-bold text-primary mr-1">@comment.UserName</span>
+                                    @if (!string.IsNullOrWhiteSpace(comment.FormattedUsername))
+                                    {
+                                        <span class="text-[11px] font-mono text-secondary mr-1.5">@comment.FormattedUsername</span>
+                                    }
                                     <span class="text-on-surface">@comment.Text</span>
                                 </div>
                             </div>
@@ -257,21 +261,25 @@
         }
 
         var user = AuthService.CurrentUser;
-        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        if (user == null || !user.HasTourist || string.IsNullOrEmpty(user.TouristId))
         {
-            _commentErrorMessage = "Please log in to add comments.";
+            _commentErrorMessage = "Please complete your tourist profile to add comments.";
             return;
         }
 
         _isSubmittingComment = true;
         try
         {
-            var added = await FeedService.AddCommentAsync(user.GoogleUserId, Post.PostId, trimmed);
+            var added = await FeedService.AddCommentAsync(user.TouristId, Post.PostId, trimmed);
             if (added != null)
             {
                 if (string.IsNullOrEmpty(added.UserName))
                 {
-                    added.UserName = user.FullName ?? "You";
+                    added.UserName = user.TouristFullName ?? "You";
+                }
+                if (string.IsNullOrEmpty(added.Username))
+                {
+                    added.Username = user.TouristUsername;
                 }
                 Post.RecentComments.Add(added);
                 Post.CommentsCount++;

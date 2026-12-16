@@ -126,14 +126,20 @@
             <span class="ptr-label">Pull to refresh</span>
         </div>
         <article class="flex-1 min-h-0 flex flex-col">
-            @Body
+            @if (HasAuthorizedProfileForCurrentRoute())
+            {
+                @Body
+            }
         </article>
     </main>
 
     <!-- Bottom Nav Bar -->
-    <footer class="w-full shrink-0 z-30">
-        <BottomNavBar Mode="@AppState.CurrentMode" />
-    </footer>
+    @if (HasAuthorizedProfileForCurrentRoute())
+    {
+        <footer class="w-full shrink-0 z-30">
+            <BottomNavBar Mode="@AppState.CurrentMode" />
+        </footer>
+    }
 </div>
 
 <!-- Global Join with Trip Code Modal -->
@@ -243,7 +249,44 @@
         Navigation.LocationChanged += HandleLocationChanged;
 
         UpdateCurrentPath();
+        RedirectIfUnauthorized();
         await LoadUserDataIfNeededAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        UpdateCurrentPath();
+        RedirectIfUnauthorized();
+    }
+
+    private bool HasAuthorizedProfileForCurrentRoute()
+    {
+        var user = AuthService.CurrentUser;
+        if (user == null || string.IsNullOrWhiteSpace(user.GoogleUserId))
+            return false;
+
+        if (_currentPath.Equals("agency", StringComparison.OrdinalIgnoreCase) ||
+            _currentPath.StartsWith("agency/", StringComparison.OrdinalIgnoreCase))
+        {
+            return user.HasAgency;
+        }
+
+        if (_currentPath.Equals("messages", StringComparison.OrdinalIgnoreCase) ||
+            _currentPath.StartsWith("chat/", StringComparison.OrdinalIgnoreCase))
+        {
+            return AppState.CurrentMode == AppMode.Agency ? user.HasAgency : user.HasTourist;
+        }
+
+        return AppState.CurrentMode == AppMode.Agency ? user.HasAgency : user.HasTourist;
+    }
+
+    private void RedirectIfUnauthorized()
+    {
+        if (HasAuthorizedProfileForCurrentRoute())
+            return;
+
+        var target = AppState.ResolveAllowedLandingRoute(AuthService.CurrentUser);
+        Navigation.NavigateTo(target, replace: true);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -285,6 +328,7 @@
     private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
     {
         UpdateCurrentPath();
+        RedirectIfUnauthorized();
         _ = LoadUserDataIfNeededAsync();
         InvokeAsync(StateHasChanged);
     }
@@ -305,23 +349,33 @@
 
             if (AppState.CurrentMode == AppMode.Tourist)
             {
-                if (string.IsNullOrEmpty(AppState.TouristAvatarUrl))
+                if (!user.HasTourist) return;
+                if (string.IsNullOrEmpty(AppState.TouristAvatarUrl) || string.IsNullOrEmpty(AppState.UserDisplayName))
                 {
                     var profile = await TouristService.GetProfileAsync(user.GoogleUserId);
                     if (profile != null)
                     {
-                        AppState.SetTouristInfo(profile.ProfileImageUrl, profile.FullName ?? user.FullName);
+                        AppState.SetTouristInfo(profile.ProfileImageUrl, profile.FullName);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(user.TouristFullName))
+                    {
+                        AppState.SetTouristInfo(user.TouristAvatarUrl, user.TouristFullName);
                     }
                 }
             }
             else
             {
-                if (string.IsNullOrEmpty(AppState.AgencyLogoUrl))
+                if (!user.HasAgency) return;
+                if (string.IsNullOrEmpty(AppState.AgencyLogoUrl) || string.IsNullOrEmpty(AppState.UserDisplayName))
                 {
                     var agency = await AgencyService.GetAgencyProfileAsync(user.GoogleUserId);
                     if (agency != null)
                     {
                         AppState.SetAgencyInfo(agency.LogoUrl, agency.AgencyName);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(user.AgencyName))
+                    {
+                        AppState.SetAgencyInfo(user.AgencyLogoUrl, user.AgencyName);
                     }
                 }
             }
@@ -335,17 +389,23 @@
     private string GetAvatarUrl()
     {
         var user = AuthService.CurrentUser;
-        var name = AppState.UserDisplayName ?? user?.FullName ?? "User";
+        var name = AppState.CurrentMode == AppMode.Agency
+            ? (AppState.UserDisplayName ?? user?.AgencyName ?? "Agency")
+            : (AppState.UserDisplayName ?? user?.TouristFullName ?? "Traveler");
 
         if (AppState.CurrentMode == AppMode.Tourist)
         {
             if (!string.IsNullOrEmpty(AppState.TouristAvatarUrl))
                 return AppState.TouristAvatarUrl;
+            if (!string.IsNullOrEmpty(user?.TouristAvatarUrl))
+                return user.TouristAvatarUrl!;
         }
         else
         {
             if (!string.IsNullOrEmpty(AppState.AgencyLogoUrl))
                 return AppState.AgencyLogoUrl;
+            if (!string.IsNullOrEmpty(user?.AgencyLogoUrl))
+                return user.AgencyLogoUrl!;
         }
 
         if (!AppState.IsOnline)
@@ -356,7 +416,10 @@
 
     private string GetOfflineAvatarDataUri()
     {
-        var name = AppState.UserDisplayName ?? AuthService.CurrentUser?.FullName ?? "User";
+        var user = AuthService.CurrentUser;
+        var name = AppState.CurrentMode == AppMode.Agency
+            ? (AppState.UserDisplayName ?? user?.AgencyName ?? "Agency")
+            : (AppState.UserDisplayName ?? user?.TouristFullName ?? "Traveler");
         return AppStateService.BuildInitialsAvatarDataUri(name);
     }
 

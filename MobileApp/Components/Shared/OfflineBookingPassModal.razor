@@ -8,7 +8,10 @@
     var tripCodeDisplay = !string.IsNullOrWhiteSpace(Booking.TripCode) ? Booking.TripCode! : "Standard";
     var travelerName = !string.IsNullOrWhiteSpace(Booking.FullName)
         ? Booking.FullName!
-        : (AuthService.CurrentUser?.FullName ?? "Verified Traveler");
+        : (AuthService.CurrentUser?.TouristFullName ?? "Verified Traveler");
+    var travelerUsername = !string.IsNullOrWhiteSpace(Booking.FormattedUsername)
+        ? Booking.FormattedUsername
+        : (!string.IsNullOrWhiteSpace(AuthService.CurrentUser?.TouristUsername) ? $"@{AuthService.CurrentUser!.TouristUsername}" : string.Empty);
     var hasPhone = !string.IsNullOrWhiteSpace(Booking.AgencyPhone);
 
     <div class="fixed inset-0 z-[125] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
@@ -100,6 +103,10 @@
                         <div class="min-w-0">
                             <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Traveler</span>
                             <span class="font-bold text-on-surface truncate block">@travelerName</span>
+                            @if (!string.IsNullOrWhiteSpace(travelerUsername))
+                            {
+                                <span class="text-[11px] font-mono text-secondary truncate block">@travelerUsername</span>
+                            }
                         </div>
                         <div class="text-right shrink-0">
                             <span class="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant block">Amount Paid</span>

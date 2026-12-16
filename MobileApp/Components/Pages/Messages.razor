@@ -174,7 +174,11 @@
     private async Task LoadConversationsAsync(bool forceRefresh = false)
     {
         var user = AuthService.CurrentUser;
-        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        var profileId = AppState.CurrentMode == MobileApp.Services.AppMode.Agency
+            ? user?.AgencyId
+            : user?.TouristId;
+
+        if (user == null || string.IsNullOrEmpty(profileId))
         {
             isLoading = false;
             return;
@@ -182,7 +186,7 @@
 
         if (!forceRefresh &&
             AppState.CachedConversations != null &&
-            string.Equals(AppState.CachedConversationsUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase))
+            string.Equals(AppState.CachedConversationsUserId, profileId, StringComparison.OrdinalIgnoreCase))
         {
             conversations = AppState.CachedConversations;
             isLoading = false;
@@ -193,9 +197,9 @@
         {
             isLoading = true;
             errorMessage = null;
-            conversations = await ChatService.GetMyTripConversationsAsync(user.GoogleUserId);
+            conversations = await ChatService.GetMyTripConversationsAsync(profileId);
             AppState.CachedConversations = conversations;
-            AppState.CachedConversationsUserId = user.GoogleUserId;
+            AppState.CachedConversationsUserId = profileId;
         }
         catch (Exception ex)
         {

@@ -32,13 +32,21 @@ namespace Services
             _r2Storage = r2Storage;
         }
 
-        public async Task<List<PostModel>> GetTimelineAsync(string googleUserId)
+        private string? ResolveTouristId(string? suppliedId)
         {
+            if (!string.IsNullOrWhiteSpace(suppliedId) && suppliedId.StartsWith("TR", StringComparison.OrdinalIgnoreCase))
+                return suppliedId;
+            return _authService.CurrentUser?.TouristId;
+        }
+
+        public async Task<List<PostModel>> GetTimelineAsync(string touristOrUserId)
+        {
+            var touristId = ResolveTouristId(touristOrUserId);
             try
             {
                 var response = await _httpClient.PostAsJsonAsync(
-                    "rpc/sp_api_feed_gettimeline",
-                    new { p_google_user_id = googleUserId ?? string.Empty });
+                    "rpc/sp_api_feed_gettimeline_v2",
+                    new { p_tourist_id = touristId ?? string.Empty });
 
                 if (response.IsSuccessStatusCode)
                 {
@@ -101,8 +109,8 @@ namespace Services
 
             try
             {
-                var viewerId = _authService.CurrentUser?.GoogleUserId ?? string.Empty;
-                var url = $"posts?agencyid=eq.{Uri.EscapeDataString(agencyId)}&select=*,agencies(agencyname,logourl,isverified,cities(cityname)),likes(googleuserid),comments(commentid,postid,googleuserid,content,createdat,googleusers(fullname,tourists(profileimageurl)))&order=createdat.desc";
+                var viewerTouristId = _authService.CurrentUser?.TouristId ?? string.Empty;
+                var url = $"posts?agencyid=eq.{Uri.EscapeDataString(agencyId)}&select=*,agencies(agencyname,logourl,isverified,cities(cityname)),likes(touristid),comments(commentid,postid,touristid,content,createdat,tourists(fullname,username,profileimageurl))&order=createdat.desc";
                 var rows = await _httpClient.GetFromJsonAsync<List<PostJoinedRow>>(url, _jsonOptions) ?? new List<PostJoinedRow>();
 
                 return rows.Select(r =>
@@ -120,17 +128,18 @@ namespace Services
                         Caption = r.Content ?? string.Empty,
                         LikesCount = likes.Count,
                         CommentsCount = comments.Count,
-                        IsLikedByMe = !string.IsNullOrEmpty(viewerId) && likes.Any(l => string.Equals(l.GoogleUserId, viewerId, StringComparison.OrdinalIgnoreCase)),
+                        IsLikedByMe = !string.IsNullOrEmpty(viewerTouristId) && likes.Any(l => string.Equals(l.TouristId, viewerTouristId, StringComparison.OrdinalIgnoreCase)),
                         CreatedAt = r.CreatedAt,
                         RecentComments = comments
                             .OrderByDescending(c => c.CreatedAt)
                             .Select(c => new CommentModel
                             {
                                 CommentId = c.CommentId,
-                                UserName = c.GoogleUsers?.FullName ?? "Traveler",
+                                UserName = c.Tourists?.FullName ?? "Traveler",
+                                Username = c.Tourists?.Username,
                                 Text = c.Content ?? string.Empty,
                                 CreatedAt = c.CreatedAt,
-                                ProfileImageUrl = c.GoogleUsers?.Tourists?.FirstOrDefault()?.ProfileImageUrl
+                                ProfileImageUrl = c.Tourists?.ProfileImageUrl
                             }).ToList()
                     };
                 }).ToList();
@@ -183,14 +192,30 @@ namespace Services
             }
         }
 
-        public async Task<bool> ToggleLikeAsync(string googleUserId, long postId)
+        public async Task<bool> ToggleLikeAsync(string touristOrUserId, long postId)
         {
+            var touristId = ResolveTouristId(touristOrUserId);
+            if (string.IsNullOrWhiteSpace(touristId))
+                return false;
+
             try
             {
-                var response = await _httpClient.PostAsJsonAsync(
-                    "rpc/sp_api_feed_togglelike",
-                    new { p_post_id = postId, p_google_user_id = googleUserId });
-                return response.IsSuccessStatusCode;
+                var existing = await _httpClient.GetFromJsonAsync<List<PostLikeDto>>(
+                    $"likes?postid=eq.{postId}&touristid=eq.{Uri.EscapeDataString(touristId)}&select=touristid",
+                    _jsonOptions);
+
+                if (existing != null && existing.Count > 0)
+                {
+                    var delRes = await _httpClient.DeleteAsync($"likes?postid=eq.{postId}&touristid=eq.{Uri.EscapeDataString(touristId)}");
+                    return delRes.IsSuccessStatusCode;
+                }
+
+                var insRes = await _httpClient.PostAsJsonAsync("likes", new
+                {
+                    postid = postId,
+                    touristid = touristId
+                });
+                return insRes.IsSuccessStatusCode;
             }
             catch
             {
@@ -198,12 +223,16 @@ namespace Services
             }
         }
 
-        public async Task<CommentModel> AddCommentAsync(string googleUserId, long postId, string text)
+        public async Task<CommentModel> AddCommentAsync(string touristOrUserId, long postId, string text)
         {
+            var touristId = ResolveTouristId(touristOrUserId);
+            if (string.IsNullOrWhiteSpace(touristId))
+                throw new InvalidOperationException("A tourist profile is required to comment.");
+
             var payload = new
             {
                 postid = postId,
-                googleuserid = googleUserId,
+                touristid = touristId,
                 content = text
             };
 
@@ -222,7 +251,11 @@ namespace Services
             return new CommentModel
             {
                 CommentId = row?.CommentId ?? 0,
-                UserName = _authService.CurrentUser?.FullName ?? "You",
+                UserName = !string.IsNullOrWhiteSpace(_authService.CurrentUser?.TouristFullName)
+                    ? _authService.CurrentUser!.TouristFullName!
+                    : "You",
+                Username = _authService.CurrentUser?.TouristUsername,
+                ProfileImageUrl = _authService.CurrentUser?.TouristAvatarUrl,
                 Text = text,
                 CreatedAt = row?.CreatedAt ?? DateTime.UtcNow
             };
@@ -440,29 +473,23 @@ namespace Services
 
         private class PostLikeDto
         {
-            public string? GoogleUserId { get; set; }
+            public string? TouristId { get; set; }
         }
 
         private class PostCommentJoinedDto
         {
             public long CommentId { get; set; }
             public long PostId { get; set; }
-            public string? GoogleUserId { get; set; }
+            public string? TouristId { get; set; }
             public string? Content { get; set; }
             public DateTime CreatedAt { get; set; }
-            public CommentUserNestedDto? GoogleUsers { get; set; }
+            public CommentTouristNestedDto? Tourists { get; set; }
         }
 
-        private class CommentUserNestedDto
+        private class CommentTouristNestedDto
         {
             public string? FullName { get; set; }
-
-            [JsonConverter(typeof(SingleOrListJsonConverter<CommentTouristAvatarDto>))]
-            public List<CommentTouristAvatarDto>? Tourists { get; set; }
-        }
-
-        private class CommentTouristAvatarDto
-        {
+            public string? Username { get; set; }
             public string? ProfileImageUrl { get; set; }
         }
 

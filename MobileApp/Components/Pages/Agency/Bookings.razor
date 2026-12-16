@@ -58,7 +58,7 @@
         <div class="relative flex items-center">
             <span class="material-symbols-outlined absolute left-3.5 text-outline pointer-events-none text-lg">search</span>
             <input class="w-full h-10 pl-10 pr-4 bg-surface-container-lowest border border-outline-variant/40 rounded-full text-body-sm text-on-surface placeholder:text-outline focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all shadow-xs" 
-                   placeholder="Search by traveler name, phone, email, or tour..." 
+                   placeholder="Search by traveler name, @@username, phone, email, or tour..." 
                    type="text"
                    @bind="_searchKeyword"
                    @bind:event="oninput" />
@@ -166,6 +166,12 @@
                                 <div class="text-title-sm font-bold text-on-surface truncate">
                                     @(string.IsNullOrEmpty(booking.FullName) ? "Traveler" : booking.FullName)
                                 </div>
+                                @if (!string.IsNullOrWhiteSpace(booking.FormattedUsername))
+                                {
+                                    <div class="text-[11px] font-mono font-semibold text-secondary truncate">
+                                        @booking.FormattedUsername
+                                    </div>
+                                }
                                 <div class="text-xs text-on-surface-variant truncate">
                                     @booking.EmailAddress
                                 </div>
@@ -798,10 +804,10 @@
 
     private async Task OpenTripChatAsync(BookingResponseModel booking)
     {
-        var agencyUserId = AuthService.CurrentUser?.GoogleUserId;
-        if (booking.ScheduleId.HasValue && !string.IsNullOrEmpty(agencyUserId))
+        var agencyId = !string.IsNullOrEmpty(_agencyId) ? _agencyId : AuthService.CurrentUser?.AgencyId;
+        if (booking.ScheduleId.HasValue && !string.IsNullOrEmpty(agencyId))
         {
-            var tripGroup = await ChatService.GetOrCreateTripGroupAsync(booking.ScheduleId.Value, agencyUserId);
+            var tripGroup = await ChatService.GetOrCreateTripGroupAsync(booking.ScheduleId.Value, agencyId);
             if (tripGroup != null && tripGroup.ConversationId > 0)
             {
                 Navigation.NavigateTo($"/chat/{tripGroup.ConversationId}");
@@ -869,6 +875,7 @@
             var kw = _searchKeyword.Trim();
             list = list.Where(b => 
                 (!string.IsNullOrEmpty(b.FullName) && b.FullName.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(b.TouristUsername) && b.TouristUsername.Contains(kw.TrimStart('@'), StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrEmpty(b.EmailAddress) && b.EmailAddress.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrEmpty(b.PhoneNumber) && b.PhoneNumber.Contains(kw, StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrEmpty(b.Title) && b.Title.Contains(kw, StringComparison.OrdinalIgnoreCase))

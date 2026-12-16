@@ -10,6 +10,9 @@ namespace Models.Feed
         [JsonPropertyName("fullName")]
         public string UserName { get; set; } = string.Empty;
 
+        [JsonPropertyName("username")]
+        public string? Username { get; set; }
+
         [JsonPropertyName("content")]
         public string Text { get; set; } = string.Empty;
 
@@ -17,5 +20,7 @@ namespace Models.Feed
 
         [JsonPropertyName("profileImageUrl")]
         public string? ProfileImageUrl { get; set; }
+
+        public string FormattedUsername => string.IsNullOrWhiteSpace(Username) ? string.Empty : $"@{Username.TrimStart('@')}";
     }
 }
