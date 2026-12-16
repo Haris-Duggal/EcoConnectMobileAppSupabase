@@ -450,9 +450,9 @@ else
     {
         _errorMessage = null;
         var user = AuthService.CurrentUser;
-        var userId = user?.GoogleUserId;
+        var touristId = user?.TouristId;
 
-        bool hasCachedBookings = user == null || (AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, userId, StringComparison.OrdinalIgnoreCase));
+        bool hasCachedBookings = user == null || (AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, touristId, StringComparison.OrdinalIgnoreCase));
         bool hasCachedTours = AppState.CachedTours != null;
 
         if (!forceRefresh && hasCachedBookings && hasCachedTours)
@@ -461,9 +461,9 @@ else
             {
                 PartitionBookings(AppState.CachedMyBookings);
                 await LoadOfflineTimestampsAsync(AppState.CachedMyBookings);
-                if (AppState.IsOnline && !string.IsNullOrEmpty(userId))
+                if (AppState.IsOnline && !string.IsNullOrEmpty(touristId))
                 {
-                    _ = WarmConfirmedTripsInBackgroundAsync(userId, AppState.CachedMyBookings, forceRefresh: false);
+                    _ = WarmConfirmedTripsInBackgroundAsync(touristId, AppState.CachedMyBookings, forceRefresh: false);
                 }
             }
             _suggestedTours = AppState.CachedTours!;
@@ -474,26 +474,26 @@ else
         _isLoading = true;
         try
         {
-            if (user != null)
+            if (user != null && !string.IsNullOrWhiteSpace(touristId))
             {
                 List<BookingResponseModel> allBookings;
-                if (!forceRefresh && AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, userId, StringComparison.OrdinalIgnoreCase))
+                if (!forceRefresh && AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, touristId, StringComparison.OrdinalIgnoreCase))
                 {
                     allBookings = AppState.CachedMyBookings;
                 }
                 else
                 {
-                    allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
+                    allBookings = await BookingService.GetMyBookingsAsync(touristId);
                     AppState.CachedMyBookings = allBookings;
-                    AppState.CachedBookingsUserId = user.GoogleUserId;
+                    AppState.CachedBookingsUserId = touristId;
                 }
 
                 PartitionBookings(allBookings);
                 await LoadOfflineTimestampsAsync(allBookings);
 
-                if (AppState.IsOnline && !string.IsNullOrEmpty(user.GoogleUserId))
+                if (AppState.IsOnline)
                 {
-                    _ = WarmConfirmedTripsInBackgroundAsync(user.GoogleUserId, allBookings, forceRefresh);
+                    _ = WarmConfirmedTripsInBackgroundAsync(touristId, allBookings, forceRefresh);
                 }
             }
 
@@ -564,14 +564,14 @@ else
             return;
 
         var scheduleId = trip.ScheduleId.Value;
-        var userId = AuthService.CurrentUser?.GoogleUserId ?? string.Empty;
+        var touristId = AuthService.CurrentUser?.TouristId ?? string.Empty;
 
         _syncingScheduleIds.Add(scheduleId);
         StateHasChanged();
 
         try
         {
-            var syncedAt = await OfflineSyncService.SyncSingleScheduleAsync(userId, scheduleId);
+            var syncedAt = await OfflineSyncService.SyncSingleScheduleAsync(touristId, scheduleId);
             if (syncedAt.HasValue)
             {
                 _offlineSyncedSchedules[scheduleId] = syncedAt.Value;
@@ -684,13 +684,13 @@ else
     {
         if (_bookingToCancel == null) return;
         var user = AuthService.CurrentUser;
-        if (user == null || string.IsNullOrEmpty(user.GoogleUserId)) return;
+        if (user == null || string.IsNullOrEmpty(user.TouristId)) return;
 
         var target = _bookingToCancel;
         _isCancelling = true;
         try
         {
-            var ok = await BookingService.CancelMyBookingAsync(target.BookingId, user.GoogleUserId);
+            var ok = await BookingService.CancelMyBookingAsync(target.BookingId, user.TouristId);
             _bookingToCancel = null;
             if (ok)
             {
@@ -728,7 +728,7 @@ else
         }
 
         var user = AuthService.CurrentUser;
-        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        if (user == null || string.IsNullOrEmpty(user.TouristId))
         {
             Navigation.NavigateTo("/messages");
             return;
@@ -736,7 +736,7 @@ else
 
         try
         {
-            var convs = await ChatService.GetMyTripConversationsAsync(user.GoogleUserId);
+            var convs = await ChatService.GetMyTripConversationsAsync(user.TouristId);
             var match = convs.FirstOrDefault(c => c.ScheduleId == trip.ScheduleId);
             if (match != null && match.ConversationId > 0)
             {

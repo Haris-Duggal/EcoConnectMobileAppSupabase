@@ -37,8 +37,12 @@ namespace Models.Booking
                 ? Models.Tour.TourPackageModel.FormatDuration(Days.Value, Nights ?? Math.Max(0, Days.Value - 1))
                 : string.Empty;
 
+        public string? TouristId { get; set; }
+        public string? TouristUsername { get; set; }
         public string? FullName { get; set; }
         public string? EmailAddress { get; set; }
         public string? PhoneNumber { get; set; }
+
+        public string FormattedUsername => string.IsNullOrWhiteSpace(TouristUsername) ? string.Empty : $"@{TouristUsername.TrimStart('@')}";
     }
 }

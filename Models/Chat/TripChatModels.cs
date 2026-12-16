@@ -38,12 +38,17 @@ namespace Models.Chat
     public class TripMemberModel
     {
         public string GoogleUserId { get; set; } = string.Empty;
+        public string? TouristId { get; set; }
+        public string? AgencyId { get; set; }
         public string FullName { get; set; } = string.Empty;
+        public string? Username { get; set; }
         public string? ProfileImageUrl { get; set; }
         public string Role { get; set; } = "Member";
         public DateTime JoinedAt { get; set; }
         public string? EmailAddress { get; set; }
         public bool IsAdmin => string.Equals(Role, "Admin", StringComparison.OrdinalIgnoreCase);
+        public string ProfileId => IsAdmin ? (!string.IsNullOrWhiteSpace(AgencyId) ? AgencyId : GoogleUserId) : (!string.IsNullOrWhiteSpace(TouristId) ? TouristId : GoogleUserId);
+        public string FormattedUsername => string.IsNullOrWhiteSpace(Username) ? string.Empty : $"@{Username.TrimStart('@')}";
     }
 
     public class ChatMessageModel

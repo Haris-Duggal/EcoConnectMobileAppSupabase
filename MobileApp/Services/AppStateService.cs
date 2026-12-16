@@ -29,11 +29,13 @@ namespace MobileApp.Services
             _connectivityService = connectivityService;
             _connectivityService.ConnectivityChanged += HandleConnectivityChanged;
             LoadLastOfflineSync();
+            LoadSavedMode();
         }
 
         private const string FavoritesPrefKey = "ecoconnect_favorite_schedules";
         private const string FavoritePackagesPrefKey = "ecoconnect_favorite_packages";
         private const string LastOfflineSyncPrefKey = "ecoconnect_last_offline_sync_utc";
+        private const string ActiveModePrefKey = "ecoconnect_active_mode";
         private readonly HashSet<int> _favoriteScheduleIds = new();
         private readonly HashSet<string> _favoritePackageIds = new(StringComparer.OrdinalIgnoreCase);
         private bool _favoritesLoaded;
@@ -45,11 +47,16 @@ namespace MobileApp.Services
         public string? OutboxSyncNotice { get; private set; }
 
         public AppMode CurrentMode { get; private set; } = AppMode.Tourist;
+        public string CurrentRoute { get; set; } = string.Empty;
+        public Func<bool>? HardwareBackHandler { get; set; }
 
         public bool HasCheckedInitialSession { get; private set; }
         public void MarkInitialSessionChecked() => HasCheckedInitialSession = true;
 
         public bool CanSwitchToAgency => _authService.CurrentUser?.HasAgency == true;
+        public bool CanSwitchToTourist => _authService.CurrentUser?.HasTourist == true;
+
+        public bool TryHandleHardwareBack() => HardwareBackHandler?.Invoke() ?? false;
 
         public string? TouristAvatarUrl { get; set; }
         public string? AgencyLogoUrl { get; set; }
@@ -281,13 +288,81 @@ namespace MobileApp.Services
         {
             if (!CanSwitchToAgency) return;
             CurrentMode = AppMode.Agency;
+            SaveMode();
             OnModeChanged?.Invoke();
         }
 
         public void SwitchToTouristMode()
         {
+            if (!CanSwitchToTourist) return;
             CurrentMode = AppMode.Tourist;
+            SaveMode();
             OnModeChanged?.Invoke();
+        }
+
+        public void ResetModeOnLogout()
+        {
+            CurrentMode = AppMode.Tourist;
+            try
+            {
+                Microsoft.Maui.Storage.Preferences.Default.Remove(ActiveModePrefKey);
+            }
+            catch { }
+            OnModeChanged?.Invoke();
+        }
+
+        public string ResolveAllowedLandingRoute(Models.Auth.AuthResponseModel? user)
+        {
+            if (user == null || string.IsNullOrWhiteSpace(user.GoogleUserId))
+                return "/";
+
+            if (user.HasTourist && user.HasAgency)
+            {
+                if (CurrentMode == AppMode.Agency)
+                {
+                    SwitchToAgencyMode();
+                    return "/agency";
+                }
+                SwitchToTouristMode();
+                return "/home";
+            }
+
+            if (!user.HasTourist && user.HasAgency)
+            {
+                SwitchToAgencyMode();
+                return "/agency";
+            }
+
+            if (user.HasTourist && !user.HasAgency)
+            {
+                SwitchToTouristMode();
+                return "/home";
+            }
+
+            CurrentMode = AppMode.Tourist;
+            return "/onboarding/step1";
+        }
+
+        private void LoadSavedMode()
+        {
+            try
+            {
+                var raw = Microsoft.Maui.Storage.Preferences.Default.Get(ActiveModePrefKey, string.Empty);
+                if (Enum.TryParse<AppMode>(raw, ignoreCase: true, out var saved))
+                {
+                    CurrentMode = saved;
+                }
+            }
+            catch { }
+        }
+
+        private void SaveMode()
+        {
+            try
+            {
+                Microsoft.Maui.Storage.Preferences.Default.Set(ActiveModePrefKey, CurrentMode.ToString());
+            }
+            catch { }
         }
 
         public void TriggerProfileMenuClick()

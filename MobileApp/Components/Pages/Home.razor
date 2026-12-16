@@ -223,12 +223,12 @@
     private async Task LoadDataAsync(bool forceRefresh = false)
     {
         var user = AuthService.CurrentUser;
-        string userId = user?.GoogleUserId ?? "guest";
+        string touristId = user?.TouristId ?? string.Empty;
 
         if (!forceRefresh &&
             AppState.CachedStories != null &&
             AppState.CachedTimeline != null &&
-            string.Equals(AppState.CachedFeedUserId, userId, StringComparison.Ordinal))
+            string.Equals(AppState.CachedFeedUserId, touristId, StringComparison.Ordinal))
         {
             Stories = AppState.CachedStories;
             Timeline = AppState.CachedTimeline;
@@ -250,7 +250,7 @@
         try
         {
             var storiesTask = FeedService.GetActiveStoriesAsync();
-            var timelineTask = FeedService.GetTimelineAsync(userId);
+            var timelineTask = FeedService.GetTimelineAsync(touristId);
 
             await Task.WhenAll(storiesTask, timelineTask);
 
@@ -258,7 +258,7 @@
             Timeline = timelineTask.Result;
             AppState.CachedStories = Stories;
             AppState.CachedTimeline = Timeline;
-            AppState.CachedFeedUserId = userId;
+            AppState.CachedFeedUserId = touristId;
         }
         catch (Exception ex)
         {
@@ -342,14 +342,14 @@
     private async Task HandleLikeToggle(PostModel post)
     {
         var user = AuthService.CurrentUser;
-        if (user == null || string.IsNullOrEmpty(user.GoogleUserId)) return;
+        if (user == null || !user.HasTourist || string.IsNullOrEmpty(user.TouristId)) return;
 
         // Optimistic UI update
         post.IsLikedByMe = !post.IsLikedByMe;
         post.LikesCount += post.IsLikedByMe ? 1 : -1;
         StateHasChanged();
         
-        var success = await FeedService.ToggleLikeAsync(user.GoogleUserId, post.PostId);
+        var success = await FeedService.ToggleLikeAsync(user.TouristId, post.PostId);
         if (!success)
         {
             // Revert if failed

@@ -42,7 +42,14 @@ namespace Services
         }
 
         private const string BookingSelectQuery =
-            "*,bookingaddons(price,packageaddons(addons(addonname))),googleusers(fullname,emailaddress,tourists(phonenumber)),packageschedules(scheduleid,packageid,agencyid,startdate,starttime,completedat,tripcode,agencies(agencyname,phonenumber,logourl,isverified),packages(title,days,nights,packageimages(imageurl,isthumbnail)))";
+            "*,bookingaddons(price,packageaddons(addons(addonname))),tourists(touristid,fullname,username,phonenumber,googleusers(emailaddress)),packageschedules(scheduleid,packageid,agencyid,startdate,starttime,completedat,tripcode,agencies(agencyid,agencyname,phonenumber,logourl,isverified),packages(title,days,nights,packageimages(imageurl,isthumbnail)))";
+
+        private string? ResolveTouristId(string? suppliedId)
+        {
+            if (!string.IsNullOrWhiteSpace(suppliedId) && suppliedId.StartsWith("TR", StringComparison.OrdinalIgnoreCase))
+                return suppliedId;
+            return _authService.CurrentUser?.TouristId;
+        }
 
         public async Task<bool> CreateBookingAsync(BookingRequestModel request)
         {
@@ -53,8 +60,8 @@ namespace Services
         public async Task<BookingSubmitResultModel> CreateBookingWithResultAsync(BookingRequestModel request)
         {
             var user = _authService.CurrentUser;
-            if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
-                return new BookingSubmitResultModel { Success = false, ErrorMessage = "Please log in before booking." };
+            if (user == null || !user.HasTourist || string.IsNullOrWhiteSpace(user.TouristId))
+                return new BookingSubmitResultModel { Success = false, ErrorMessage = "Please complete your tourist profile before booking." };
 
             var seatCount = Math.Max(1, request.ParticipantCount);
             var addonIdsCsv = (request.AddonIds != null && request.AddonIds.Count > 0)
@@ -79,14 +86,14 @@ namespace Services
             {
                 var payload = new
                 {
-                    p_google_user_id = user.GoogleUserId,
+                    p_tourist_id = user.TouristId,
                     p_schedule_id = request.ScheduleId,
                     p_total_amount = i == 0 ? firstSeatAmount : perAdditionalSeatAmount,
                     p_addon_ids = i == 0 ? addonIdsCsv : null,
                     p_trip_code = request.TripCode
                 };
 
-                var response = await _http.PostAsJsonAsync("rpc/sp_api_tourist_createbooking_with_code", payload);
+                var response = await _http.PostAsJsonAsync("rpc/sp_api_tourist_create_booking_v2", payload);
                 if (!response.IsSuccessStatusCode)
                 {
                     var errText = await response.Content.ReadAsStringAsync();
@@ -128,21 +135,22 @@ namespace Services
             public long? ConversationId { get; set; }
         }
 
-        public async Task<List<BookingResponseModel>> GetMyBookingsAsync(string googleUserId)
+        public async Task<List<BookingResponseModel>> GetMyBookingsAsync(string touristOrUserId)
         {
-            if (string.IsNullOrWhiteSpace(googleUserId))
+            var touristId = ResolveTouristId(touristOrUserId);
+            if (string.IsNullOrWhiteSpace(touristId))
                 return new List<BookingResponseModel>();
 
             if (_connectivity != null && !_connectivity.IsOnline)
             {
                 return _offlineDb != null
-                    ? await _offlineDb.GetUserBookingsAsync(googleUserId)
+                    ? await _offlineDb.GetUserBookingsAsync(touristId)
                     : new List<BookingResponseModel>();
             }
 
             try
             {
-                var url = $"bookings?googleuserid=eq.{Uri.EscapeDataString(googleUserId)}&select={BookingSelectQuery}&order=createdat.desc";
+                var url = $"bookings?touristid=eq.{Uri.EscapeDataString(touristId)}&select={BookingSelectQuery}&order=createdat.desc";
                 var response = await _http.GetAsync(url);
                 response.EnsureSuccessStatusCode();
 
@@ -151,7 +159,7 @@ namespace Services
 
                 if (_offlineDb != null)
                 {
-                    await _offlineDb.SaveUserBookingsAsync(googleUserId, mapped);
+                    await _offlineDb.SaveUserBookingsAsync(touristId, mapped);
                 }
 
                 return mapped;
@@ -161,7 +169,7 @@ namespace Services
                 Console.WriteLine($"Error fetching user bookings: {ex.Message}");
                 if (_offlineDb != null)
                 {
-                    return await _offlineDb.GetUserBookingsAsync(googleUserId);
+                    return await _offlineDb.GetUserBookingsAsync(touristId);
                 }
                 return new List<BookingResponseModel>();
             }
@@ -209,16 +217,17 @@ namespace Services
             }
         }
 
-        public async Task<bool> CancelMyBookingAsync(long bookingId, string googleUserId)
+        public async Task<bool> CancelMyBookingAsync(long bookingId, string touristOrUserId)
         {
-            if (bookingId <= 0 || string.IsNullOrWhiteSpace(googleUserId))
+            var touristId = ResolveTouristId(touristOrUserId);
+            if (bookingId <= 0 || string.IsNullOrWhiteSpace(touristId))
                 return false;
 
             try
             {
                 var req = new HttpRequestMessage(
                     HttpMethod.Patch,
-                    $"bookings?bookingid=eq.{bookingId}&googleuserid=eq.{Uri.EscapeDataString(googleUserId)}")
+                    $"bookings?bookingid=eq.{bookingId}&touristid=eq.{Uri.EscapeDataString(touristId)}")
                 {
                     Content = JsonContent.Create(new { status = "Cancelled", paymentstatus = "Cancelled" })
                 };
@@ -289,15 +298,16 @@ namespace Services
         {
             try
             {
-                var url = $"bookings?bookingid=eq.{bookingId}&select=bookingid,googleuserid,scheduleid,packageschedules(scheduleid,packageid,agencyid,startdate,packages(title),agencies(googleuserid))";
+                var url = $"bookings?bookingid=eq.{bookingId}&select=bookingid,touristid,scheduleid,packageschedules(scheduleid,packageid,agencyid,startdate,packages(title),agencies(agencyid,googleuserid))";
                 var rows = await _http.GetFromJsonAsync<List<BookingJoinedRow>>(url, _jsonOptions);
                 var booking = rows?.FirstOrDefault();
-                if (booking == null || !booking.ScheduleId.HasValue || string.IsNullOrWhiteSpace(booking.GoogleUserId))
+                if (booking == null || !booking.ScheduleId.HasValue || string.IsNullOrWhiteSpace(booking.TouristId))
                     return;
 
                 var scheduleId = booking.ScheduleId.Value;
                 var sched = booking.PackageSchedules;
-                var agencyUserId = sched?.Agencies?.GoogleUserId ?? _authService.CurrentUser?.GoogleUserId ?? string.Empty;
+                var agencyId = sched?.AgencyId ?? sched?.Agencies?.AgencyId ?? string.Empty;
+                var agencyUserId = sched?.Agencies?.GoogleUserId ?? string.Empty;
 
                 var convRows = await _http.GetFromJsonAsync<List<ConversationSimpleDto>>(
                     $"conversations?scheduleid=eq.{scheduleId}&select=conversationid,scheduleid,agencyid,agencyuserid",
@@ -307,14 +317,14 @@ namespace Services
                 if (string.Equals(status, "Confirmed", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(status, "Paid", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (conv == null && sched != null && !string.IsNullOrWhiteSpace(agencyUserId))
+                    if (conv == null && sched != null && !string.IsNullOrWhiteSpace(agencyId))
                     {
                         var insertReq = new HttpRequestMessage(HttpMethod.Post, "conversations")
                         {
                             Content = JsonContent.Create(new
                             {
                                 scheduleid = scheduleId,
-                                agencyid = sched.AgencyId,
+                                agencyid = agencyId,
                                 agencyuserid = agencyUserId,
                                 groupname = $"{sched.Packages?.Title ?? "Expedition"} ({sched.StartDate:MMM dd})",
                                 status = "Active"
@@ -333,26 +343,26 @@ namespace Services
                     if (conv != null && conv.ConversationId > 0)
                     {
                         var existingMembers = await _http.GetFromJsonAsync<List<ConversationMemberSimpleDto>>(
-                            $"conversationmembers?conversationid=eq.{conv.ConversationId}&select=conversationid,googleuserid,role",
+                            $"conversationmembers?conversationid=eq.{conv.ConversationId}&select=conversationid,touristid,agencyid,role",
                             _jsonOptions) ?? new List<ConversationMemberSimpleDto>();
 
-                        if (!string.IsNullOrWhiteSpace(agencyUserId) &&
-                            !existingMembers.Any(m => string.Equals(m.GoogleUserId, agencyUserId, StringComparison.OrdinalIgnoreCase)))
+                        if (!string.IsNullOrWhiteSpace(agencyId) &&
+                            !existingMembers.Any(m => string.Equals(m.AgencyId, agencyId, StringComparison.OrdinalIgnoreCase)))
                         {
                             await _http.PostAsJsonAsync("conversationmembers", new
                             {
                                 conversationid = conv.ConversationId,
-                                googleuserid = agencyUserId,
+                                agencyid = agencyId,
                                 role = "Admin"
                             });
                         }
 
-                        if (!existingMembers.Any(m => string.Equals(m.GoogleUserId, booking.GoogleUserId, StringComparison.OrdinalIgnoreCase)))
+                        if (!existingMembers.Any(m => string.Equals(m.TouristId, booking.TouristId, StringComparison.OrdinalIgnoreCase)))
                         {
                             await _http.PostAsJsonAsync("conversationmembers", new
                             {
                                 conversationid = conv.ConversationId,
-                                googleuserid = booking.GoogleUserId,
+                                touristid = booking.TouristId,
                                 role = "Member"
                             });
                         }
@@ -364,7 +374,7 @@ namespace Services
                     if (conv != null && conv.ConversationId > 0)
                     {
                         await _http.DeleteAsync(
-                            $"conversationmembers?conversationid=eq.{conv.ConversationId}&googleuserid=eq.{Uri.EscapeDataString(booking.GoogleUserId)}&role=neq.Admin");
+                            $"conversationmembers?conversationid=eq.{conv.ConversationId}&touristid=eq.{Uri.EscapeDataString(booking.TouristId)}&role=neq.Admin");
                     }
                 }
             }
@@ -413,13 +423,14 @@ namespace Services
 
         public async Task<TripWallMediaModel?> UploadTripWallMediaAsync(
             int scheduleId,
-            string googleUserId,
+            string touristOrUserId,
             Stream fileStream,
             string fileName,
             string contentType,
             string? caption = null)
         {
-            if (_r2Storage == null || scheduleId <= 0 || string.IsNullOrWhiteSpace(googleUserId))
+            var touristId = ResolveTouristId(touristOrUserId);
+            if (_r2Storage == null || scheduleId <= 0 || string.IsNullOrWhiteSpace(touristId))
                 return null;
 
             try
@@ -430,7 +441,7 @@ namespace Services
                     Content = JsonContent.Create(new
                     {
                         scheduleid = scheduleId,
-                        googleuserid = googleUserId,
+                        touristid = touristId,
                         imageurl = imageUrl,
                         caption = caption,
                         isapproved = true
@@ -675,7 +686,7 @@ namespace Services
             var pkg = sched?.Packages;
             var coverImg = pkg?.PackageImages?.FirstOrDefault(i => i.IsThumbnail)?.ImageUrl
                         ?? pkg?.PackageImages?.FirstOrDefault()?.ImageUrl;
-            var phone = r.GoogleUsers?.Tourists?.FirstOrDefault()?.PhoneNumber;
+            var tourist = r.Tourists;
 
             var status = r.Status ?? "Pending";
             if (string.Equals(status, "Confirmed", StringComparison.OrdinalIgnoreCase) && sched != null)
@@ -718,15 +729,18 @@ namespace Services
                 SelectedAddons = selectedAddons,
                 IsCheckedIn = r.IsCheckedIn,
                 CheckedInAtUtc = r.CheckedInAt,
-                FullName = r.GoogleUsers?.FullName,
-                EmailAddress = r.GoogleUsers?.EmailAddress,
-                PhoneNumber = phone
+                TouristId = r.TouristId ?? tourist?.TouristId,
+                TouristUsername = tourist?.Username,
+                FullName = tourist?.FullName,
+                EmailAddress = tourist?.GoogleUsers?.EmailAddress,
+                PhoneNumber = tourist?.PhoneNumber
             };
         }
 
         private class BookingJoinedRow
         {
             public long BookingId { get; set; }
+            public string? TouristId { get; set; }
             public string? GoogleUserId { get; set; }
             public int? ScheduleId { get; set; }
             public decimal TotalAmount { get; set; }
@@ -736,7 +750,7 @@ namespace Services
             public bool IsCheckedIn { get; set; }
             public DateTime? CheckedInAt { get; set; }
             public List<BookingAddonRowDto>? BookingAddons { get; set; }
-            public BookingUserDto? GoogleUsers { get; set; }
+            public BookingTouristDto? Tourists { get; set; }
             public BookingScheduleDto? PackageSchedules { get; set; }
         }
 
@@ -756,18 +770,18 @@ namespace Services
             public string? AddonName { get; set; }
         }
 
-        private class BookingUserDto
+        private class BookingTouristDto
         {
+            public string? TouristId { get; set; }
             public string? FullName { get; set; }
-            public string? EmailAddress { get; set; }
-
-            [JsonConverter(typeof(SingleOrListJsonConverter<BookingTouristPhoneDto>))]
-            public List<BookingTouristPhoneDto>? Tourists { get; set; }
+            public string? Username { get; set; }
+            public string? PhoneNumber { get; set; }
+            public BookingUserEmailDto? GoogleUsers { get; set; }
         }
 
-        private class BookingTouristPhoneDto
+        private class BookingUserEmailDto
         {
-            public string? PhoneNumber { get; set; }
+            public string? EmailAddress { get; set; }
         }
 
         private class BookingScheduleDto
@@ -785,6 +799,7 @@ namespace Services
 
         private class BookingAgencyDto
         {
+            public string? AgencyId { get; set; }
             public string? GoogleUserId { get; set; }
             public string? AgencyName { get; set; }
             public string? PhoneNumber { get; set; }
@@ -817,7 +832,8 @@ namespace Services
         private class ConversationMemberSimpleDto
         {
             public long ConversationId { get; set; }
-            public string? GoogleUserId { get; set; }
+            public string? TouristId { get; set; }
+            public string? AgencyId { get; set; }
             public string? Role { get; set; }
         }
     }

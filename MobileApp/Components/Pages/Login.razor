@@ -86,11 +86,11 @@
 
     protected override async Task OnInitializedAsync()
     {
-        // If the user is already logged in, skip straight to home without rendering login UI.
+        // If the user is already logged in, route strictly based on their existing profiles.
         if (AuthService.IsLoggedIn)
         {
             _isRedirecting = true;
-            Navigation.NavigateTo("/home", replace: true);
+            Navigation.NavigateTo(AppState.ResolveAllowedLandingRoute(AuthService.CurrentUser), replace: true);
             return;
         }
 
@@ -103,11 +103,15 @@
         try
         {
             var restored = await AuthService.TryRestoreSessionAsync();
+            if (restored && AuthService.IsLoggedIn && AppState.IsOnline)
+            {
+                await AuthService.RefreshSessionFromServerAsync();
+            }
             AppState.MarkInitialSessionChecked();
-            if (restored && AuthService.IsLoggedIn)
+            if (AuthService.IsLoggedIn)
             {
                 _isRedirecting = true;
-                Navigation.NavigateTo("/home", replace: true);
+                Navigation.NavigateTo(AppState.ResolveAllowedLandingRoute(AuthService.CurrentUser), replace: true);
                 return;
             }
         }
@@ -144,19 +148,11 @@
 
             if (!string.IsNullOrEmpty(idToken))
             {
-                // Validate token with our API
+                // Validate token with our API and resolve Tourist + Agency profile flags
                 var user = await AuthService.SignInWithGoogleAsync(idToken);
-                
-                // Check if the user already has a tourist profile
-                var profile = await TouristService.GetProfileAsync(user.GoogleUserId);
-                if (profile == null)
-                {
-                    Navigation.NavigateTo("/onboarding/step1", replace: true);
-                    return;
-                }
-                
-                // Navigate to home if profile exists
-                Navigation.NavigateTo("/home", replace: true);
+                _isRedirecting = true;
+                Navigation.NavigateTo(AppState.ResolveAllowedLandingRoute(user), replace: true);
+                return;
             }
             else
             {

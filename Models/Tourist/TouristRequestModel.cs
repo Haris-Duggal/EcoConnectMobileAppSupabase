@@ -6,8 +6,15 @@ namespace Models.Tourist
 {
     public class TouristRequestModel
     {
-        [StringLength(100, ErrorMessage = "Full name cannot exceed 100 characters.")]
-        public string? FullName { get; set; }
+        [Required(ErrorMessage = "Full name is required.")]
+        [StringLength(100, MinimumLength = 2, ErrorMessage = "Full name must be between 2 and 100 characters.")]
+        [RegularExpression(@".*\S.*", ErrorMessage = "Full name cannot be blank.")]
+        public string FullName { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Username is required.")]
+        [StringLength(30, MinimumLength = 3, ErrorMessage = "Username must be between 3 and 30 characters.")]
+        [RegularExpression(@"^(?!\.)(?!.*\.\.)[a-z0-9._]{3,30}(?<!\.)$", ErrorMessage = "Use 3–30 lowercase letters, numbers, periods, or underscores (no leading, trailing, or double periods).")]
+        public string Username { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "Phone number is required.")]
         [RegularExpression(@"^(\+92|0)?3\d{2}-?\d{7}$", ErrorMessage = "Enter a valid mobile number (e.g. 0300-1234567 or 03001234567).")]

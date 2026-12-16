@@ -1,7 +1,9 @@
 @inject global::IServices.IAuthService AuthService
+@inject global::IServices.ITouristService TouristService
 @inject MobileApp.Services.AppStateService AppState
 @inject MobileApp.Services.OutboxSyncCoordinator OutboxCoordinator
 @inject NavigationManager Navigation
+@implements IDisposable
 
 @if (_isInitialized)
 {
@@ -31,17 +33,224 @@
                     Console.WriteLine($"Initial session restore failed: {ex.Message}");
                 }
             }
+
+            if (AuthService.IsLoggedIn)
+            {
+                if (AppState.IsOnline)
+                {
+                    try
+                    {
+                        await AuthService.RefreshSessionFromServerAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Server session refresh failed: {ex.Message}");
+                    }
+                }
+                else if (AuthService.CurrentUser != null && !AuthService.CurrentUser.HasTourist)
+                {
+                    try
+                    {
+                        var cachedProfile = await TouristService.GetProfileAsync(AuthService.CurrentUser.GoogleUserId);
+                        if (cachedProfile != null)
+                        {
+                            await AuthService.UpdateTouristSessionAsync(cachedProfile);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
             AppState.MarkInitialSessionChecked();
         }
 
         _ = OutboxCoordinator.InitializeAsync();
 
-        var rel = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Trim('/');
-        if (AuthService.IsLoggedIn && string.IsNullOrEmpty(rel))
-        {
-            Navigation.NavigateTo("/home", replace: true);
-        }
+        Navigation.LocationChanged += HandleLocationChanged;
+        AppState.HardwareBackHandler = HandleHardwareBack;
+        EnforceRouteAccess();
 
         _isInitialized = true;
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        EnforceRouteAccess();
+    }
+
+    private string GetCurrentRelativeRoute()
+    {
+        var rel = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Trim('/');
+        AppState.CurrentRoute = rel;
+        return rel;
+    }
+
+    private void EnforceRouteAccess()
+    {
+        var rel = GetCurrentRelativeRoute();
+        var user = AuthService.CurrentUser;
+
+        if (user == null || string.IsNullOrWhiteSpace(user.GoogleUserId))
+        {
+            if (!string.IsNullOrEmpty(rel))
+            {
+                Navigation.NavigateTo("/", replace: true);
+            }
+            return;
+        }
+
+        if (string.IsNullOrEmpty(rel))
+        {
+            var landing = AppState.ResolveAllowedLandingRoute(user);
+            if (!string.Equals(landing, "/", StringComparison.Ordinal))
+            {
+                Navigation.NavigateTo(landing, replace: true);
+            }
+            return;
+        }
+
+        if (rel.Equals("onboarding/step2", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("onboarding/step3", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!user.HasTourist)
+            {
+                Navigation.NavigateTo("/onboarding/step1", replace: true);
+            }
+            return;
+        }
+
+        if (rel.Equals("onboarding/step1", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (rel.Equals("agency", StringComparison.OrdinalIgnoreCase) ||
+            rel.StartsWith("agency/", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!user.HasAgency)
+            {
+                Navigation.NavigateTo(AppState.ResolveAllowedLandingRoute(user), replace: true);
+            }
+            else if (AppState.CurrentMode != MobileApp.Services.AppMode.Agency)
+            {
+                AppState.SwitchToAgencyMode();
+            }
+            return;
+        }
+
+        if (rel.Equals("messages", StringComparison.OrdinalIgnoreCase) ||
+            rel.StartsWith("chat/", StringComparison.OrdinalIgnoreCase))
+        {
+            if (AppState.CurrentMode == MobileApp.Services.AppMode.Agency)
+            {
+                if (!user.HasAgency)
+                {
+                    Navigation.NavigateTo(AppState.ResolveAllowedLandingRoute(user), replace: true);
+                }
+                return;
+            }
+
+            if (!user.HasTourist)
+            {
+                Navigation.NavigateTo(AppState.ResolveAllowedLandingRoute(user), replace: true);
+            }
+            return;
+        }
+
+        // All remaining routes are Tourist-mode routes and strictly require a Tourist profile.
+        if (!user.HasTourist)
+        {
+            var target = user.HasAgency ? "/agency" : "/onboarding/step1";
+            if (user.HasAgency)
+                AppState.SwitchToAgencyMode();
+            Navigation.NavigateTo(target, replace: true);
+            return;
+        }
+
+        if (AppState.CurrentMode != MobileApp.Services.AppMode.Tourist)
+        {
+            AppState.SwitchToTouristMode();
+        }
+    }
+
+    private bool HandleHardwareBack()
+    {
+        if (AppState.IsJoinCodeModalOpen)
+        {
+            AppState.CloseJoinCodeModal();
+            return true;
+        }
+
+        var rel = GetCurrentRelativeRoute();
+        var user = AuthService.CurrentUser;
+
+        if (rel.Equals("onboarding/step3", StringComparison.OrdinalIgnoreCase))
+        {
+            Navigation.NavigateTo("/onboarding/step2", replace: true);
+            return true;
+        }
+
+        if (rel.Equals("onboarding/step2", StringComparison.OrdinalIgnoreCase))
+        {
+            Navigation.NavigateTo("/onboarding/step1", replace: true);
+            return true;
+        }
+
+        if (rel.Equals("onboarding/step1", StringComparison.OrdinalIgnoreCase))
+        {
+            if (user?.HasTourist == true)
+            {
+                Navigation.NavigateTo("/profile", replace: true);
+                return true;
+            }
+            if (user?.HasAgency == true)
+            {
+                AppState.SwitchToAgencyMode();
+                Navigation.NavigateTo("/agency/profile", replace: true);
+                return true;
+            }
+            return false;
+        }
+
+        if (rel.StartsWith("chat/", StringComparison.OrdinalIgnoreCase))
+        {
+            Navigation.NavigateTo("/messages", replace: true);
+            return true;
+        }
+
+        if (rel.Equals("agency/posts", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("agency/packages", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("agency/bookings", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("agency/profile", StringComparison.OrdinalIgnoreCase) ||
+            rel.StartsWith("agency/packages/", StringComparison.OrdinalIgnoreCase))
+        {
+            Navigation.NavigateTo("/agency", replace: true);
+            return true;
+        }
+
+        if (rel.Equals("profile", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("trips", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("wall", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("messages", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("market", StringComparison.OrdinalIgnoreCase) ||
+            rel.Equals("explore", StringComparison.OrdinalIgnoreCase))
+        {
+            var fallback = (AppState.CurrentMode == MobileApp.Services.AppMode.Agency && user?.HasAgency == true)
+                ? "/agency"
+                : "/home";
+            Navigation.NavigateTo(fallback, replace: true);
+            return true;
+        }
+
+        return false;
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= HandleLocationChanged;
+        if (AppState.HardwareBackHandler == HandleHardwareBack)
+        {
+            AppState.HardwareBackHandler = null;
+        }
     }
 }

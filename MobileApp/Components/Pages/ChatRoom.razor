@@ -266,13 +266,13 @@
                             <div class="min-w-0">
                                 <div class="text-sm font-semibold text-on-surface truncate">
                                     @m.FullName
-                                    @if (m.GoogleUserId == currentUserId)
+                                    @if (string.Equals(m.ProfileId, currentUserId, StringComparison.OrdinalIgnoreCase))
                                     {
                                         <span class="text-xs text-primary font-normal">(You)</span>
                                     }
                                 </div>
                                 <div class="text-xs text-on-surface-variant truncate">
-                                    @(string.IsNullOrEmpty(m.EmailAddress) ? "Confirmed Trekker" : m.EmailAddress)
+                                    @(m.IsAdmin ? "Trip Organizer" : (!string.IsNullOrWhiteSpace(m.FormattedUsername) ? m.FormattedUsername : "Confirmed Trekker"))
                                 </div>
                             </div>
                         </div>
@@ -319,9 +319,20 @@
             return;
         }
 
-        currentUserId = user.GoogleUserId;
-        currentUserName = user.FullName ?? "Trekker";
-        currentUserAvatar = null;
+        var isAgencyMode = AppState.CurrentMode == MobileApp.Services.AppMode.Agency && user.HasAgency && !string.IsNullOrWhiteSpace(user.AgencyId);
+        currentUserId = isAgencyMode ? user.AgencyId! : (user.TouristId ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(currentUserId))
+        {
+            Navigation.NavigateTo(AppState.ResolveAllowedLandingRoute(user), replace: true);
+            return;
+        }
+
+        currentUserName = isAgencyMode
+            ? (!string.IsNullOrWhiteSpace(user.AgencyName) ? user.AgencyName! : (AppState.UserDisplayName ?? "Organizer"))
+            : (!string.IsNullOrWhiteSpace(user.TouristFullName) ? user.TouristFullName! : (AppState.UserDisplayName ?? "Trekker"));
+        currentUserAvatar = isAgencyMode
+            ? (AppState.AgencyLogoUrl ?? user.AgencyLogoUrl)
+            : (AppState.TouristAvatarUrl ?? user.TouristAvatarUrl);
         AppState.OnConnectivityChanged += HandleConnectivityChanged;
         AppState.OnOutboxStateChanged += HandleOutboxStateChanged;
     }
@@ -400,7 +411,7 @@
 
             // Load members (SQLite fallback when offline)
             members = await ChatService.GetTripMembersAsync(ConversationId);
-            var myMember = members.FirstOrDefault(m => m.GoogleUserId == currentUserId);
+            var myMember = members.FirstOrDefault(m => string.Equals(m.ProfileId, currentUserId, StringComparison.OrdinalIgnoreCase));
             if (myMember != null && !string.IsNullOrEmpty(myMember.ProfileImageUrl))
             {
                 currentUserAvatar = myMember.ProfileImageUrl;

@@ -390,7 +390,8 @@
     private async Task LoadTripWallAsync(bool forceRefresh = false)
     {
         var user = AuthService.CurrentUser;
-        if (user == null)
+        var touristId = user?.TouristId;
+        if (user == null || string.IsNullOrWhiteSpace(touristId))
         {
             _isLoading = false;
             return;
@@ -398,13 +399,13 @@
 
         try
         {
-            _queuedPhotos = await BookingService.GetQueuedTripWallPhotosAsync(user.GoogleUserId, includePreview: true);
+            _queuedPhotos = await BookingService.GetQueuedTripWallPhotosAsync(touristId, includePreview: true);
         }
         catch { }
 
         if (!forceRefresh &&
             AppState.CachedMyBookings != null &&
-            string.Equals(AppState.CachedBookingsUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(AppState.CachedBookingsUserId, touristId, StringComparison.OrdinalIgnoreCase) &&
             AppState.CachedTripWallMedia != null)
         {
             _wallTrips = FilterEligibleWallTrips(AppState.CachedMyBookings);
@@ -418,15 +419,15 @@
         try
         {
             List<BookingResponseModel> allBookings;
-            if (!forceRefresh && AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, user.GoogleUserId, StringComparison.OrdinalIgnoreCase))
+            if (!forceRefresh && AppState.CachedMyBookings != null && string.Equals(AppState.CachedBookingsUserId, touristId, StringComparison.OrdinalIgnoreCase))
             {
                 allBookings = AppState.CachedMyBookings;
             }
             else
             {
-                allBookings = await BookingService.GetMyBookingsAsync(user.GoogleUserId);
+                allBookings = await BookingService.GetMyBookingsAsync(touristId);
                 AppState.CachedMyBookings = allBookings;
-                AppState.CachedBookingsUserId = user.GoogleUserId;
+                AppState.CachedBookingsUserId = touristId;
             }
 
             _wallTrips = FilterEligibleWallTrips(allBookings);
@@ -542,7 +543,8 @@
     private async Task ConfirmUploadOrQueueAsync()
     {
         var user = AuthService.CurrentUser;
-        if (user == null || _stagedPhotoBytes == null || _stagedTargetTrip == null || !_stagedTargetTrip.ScheduleId.HasValue)
+        var touristId = user?.TouristId;
+        if (user == null || string.IsNullOrWhiteSpace(touristId) || _stagedPhotoBytes == null || _stagedTargetTrip == null || !_stagedTargetTrip.ScheduleId.HasValue)
             return;
 
         var scheduleId = _stagedTargetTrip.ScheduleId.Value;
@@ -563,7 +565,7 @@
                 using var uploadStream = new MemoryStream(bytes);
                 var uploaded = await BookingService.UploadTripWallMediaAsync(
                     scheduleId,
-                    user.GoogleUserId,
+                    touristId,
                     uploadStream,
                     fileName,
                     contentType,
@@ -584,7 +586,7 @@
             using var queueStream = new MemoryStream(bytes);
             var queued = await BookingService.EnqueueOfflineTripWallPhotoAsync(
                 scheduleId,
-                user.GoogleUserId,
+                touristId,
                 tripTitle,
                 queueStream,
                 fileName,

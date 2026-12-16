@@ -844,9 +844,9 @@
         }
 
         var user = AuthService.CurrentUser;
-        if (user == null || string.IsNullOrEmpty(user.GoogleUserId))
+        if (user == null || !user.HasTourist || string.IsNullOrEmpty(user.TouristId))
         {
-            BookingErrorMessage = "Please log in before booking a tour.";
+            BookingErrorMessage = "Please complete your tourist profile before booking a tour.";
             return;
         }
 
